@@ -1043,7 +1043,7 @@
             (D.cfg.format === 'RR' ? '<td>' + esc(e.grp) + '</td>' : '') +
             '<td>' + (reg && D.cfg.format !== 'RR' && D.cfg.seeding === 'manual' ? '<input data-seed="' + e.id + '" value="' + esc(e.seed) + '" style="width:56px;padding:4px" inputmode="numeric">' : esc(e.seed)) + '</td>' +
             '<td><input type="checkbox" data-paid="' + e.id + '" ' + (e.paid ? 'checked' : '') + '></td><td class="num"><input data-amt="' + e.id + '" value="' + esc(e.amount) + '" placeholder="' + esc(D.cfg.entryFee || '') + '" style="width:70px;padding:4px;text-align:right" inputmode="decimal"></td>' +
-            '<td class="row" style="gap:4px;flex-wrap:nowrap">' + (e.phone ? '<a class="btn sm" href="' + smsHref(e.phone, msg) + '">Text</a>' : '') + '<button class="btn sm ghost" data-copy="' + esc(link) + '">Copy</button></td>' +
+            '<td class="row" style="gap:4px;flex-wrap:nowrap">' + (e.email ? '<button class="btn sm" data-email1="' + e.id + '" title="Email ' + esc(e.email) + ' their player link">Email</button>' : '') + (e.phone ? '<a class="btn sm" href="' + smsHref(e.phone, msg) + '">Text</a>' : '') + '<button class="btn sm ghost" data-copy="' + esc(link) + '">Copy</button></td>' +
             (reg ? '<td><button class="btn sm danger" data-rm="' + e.id + '">✕</button></td>' : '') + '</tr>';
         }).join('') + '</tbody></table></div></div>';
       if (reg && D.cfg.format !== 'RR' && D.cfg.seeding === 'manual') html += '<button class="btn" data-a="saveSeeds">Save seeds</button>';
@@ -1082,7 +1082,7 @@
               '<td>' + (reg && cfg.format !== 'RR' && cfg.seeding === 'manual' ? '<input data-seed="' + e.id + '" value="' + esc(e.seed) + '" style="width:56px;padding:4px" inputmode="numeric">' : esc(e.seed)) + '</td>' +
               (cfg.teamMode === 'teams' ? '<td><input data-hcp="' + e.id + '" value="' + esc(e.hcp || '') + '" placeholder="0" title="Starting wins/points" style="width:52px;padding:4px" inputmode="numeric"></td>' : '') +
               '<td><input type="checkbox" data-paid="' + e.id + '" ' + (e.paid ? 'checked' : '') + '></td><td class="num"><input data-amt="' + e.id + '" value="' + esc(e.amount) + '" placeholder="' + esc((D.cfg.entryFee || 0) * (D.cfg.feePer === 'player' ? e.size : 1) || '') + '" style="width:70px;padding:4px;text-align:right" inputmode="decimal"></td>' +
-              '<td class="row" style="gap:4px;flex-wrap:nowrap">' + e.members.filter(function (x) { return x.phone; }).map(function (x) { return '<a class="btn sm" href="' + smsHref(x.phone, msg) + '">Text ' + esc(x.name.split(' ')[0]) + '</a>'; }).join('') + '<button class="btn sm ghost" data-copy="' + esc(link) + '">Copy</button></td>' +
+              '<td class="row" style="gap:4px;flex-wrap:nowrap">' + (e.members.some(function (x) { return x.email; }) ? '<button class="btn sm" data-email1="' + e.id + '" title="Email every member their link">Email</button>' : '') + e.members.filter(function (x) { return x.phone; }).map(function (x) { return '<a class="btn sm" href="' + smsHref(x.phone, msg) + '">Text ' + esc(x.name.split(' ')[0]) + '</a>'; }).join('') + '<button class="btn sm ghost" data-copy="' + esc(link) + '">Copy</button></td>' +
               (reg ? '<td><button class="btn sm ghost" data-split="' + e.id + '">Split</button></td>' : '') + '</tr>';
           }).join('') + '</tbody></table></div>' : '<div class="empty">No ' + word + 's yet.</div>') + '</div>';
       if (reg && cfg.format !== 'RR' && cfg.seeding === 'manual') html += '<button class="btn" data-a="saveSeeds">Save seeds</button>';
@@ -1134,7 +1134,7 @@
         '<button class="btn primary sm" data-a="fill"' + (free.length && ready.length ? '' : ' disabled') + '>Fill free tables</button></div><div class="tables">';
       cfg.tables.forEach(function (tb) {
         var m = live.filter(function (x) { return x.table === tb; })[0];
-        if (m) html += tableCard(D, m, '<div class="row" style="margin-top:8px;gap:6px"><a class="btn sm" href="#/s/' + m.id + '/d">Score</a><button class="btn sm ghost" data-msg="' + m.id + '">Text players</button><button class="btn sm ghost" data-off="' + m.id + '">Off table</button></div>' +
+        if (m) html += tableCard(D, m, '<div class="row" style="margin-top:8px;gap:6px"><a class="btn sm" href="#/s/' + m.id + '/d">Score</a><button class="btn sm ghost" data-msg="' + m.id + '">Text / email players</button><button class="btn sm ghost" data-off="' + m.id + '">Off table</button></div>' +
           (free.length ? '<div class="row" style="margin-top:6px;gap:6px"><select data-msel="' + m.id + '" style="width:auto;padding:4px"><option value="">Move to…</option>' + free.map(function (tb) { return '<option value="' + esc(tb) + '">Table ' + esc(tb) + '</option>'; }).join('') + '</select></div>' : ''));
         else html += '<div class="tbl"><div class="no">Table ' + esc(tb) + '</div><div class="dim" style="padding:8px 0">Open</div>' + (ready.length ? '<button class="btn sm" data-callnext="' + esc(tb) + '">Call next match</button>' : '') + '</div>';
       });
@@ -1232,6 +1232,15 @@
       $$('[data-hcp]').forEach(function (c) { c.onchange = function () { api('updateEntry', { id: c.getAttribute('data-hcp'), hcp: Number(c.value) || 0 }).then(function () { toast('Handicap saved'); load(true); }, function (e) { toast(e.message, true); }); }; });
       $$('[data-team]').forEach(function (c) { c.onchange = function () { api('updateEntry', { id: c.getAttribute('data-team'), team: c.value.trim() }).then(function () { toast('Name saved'); load(true); }, function (e) { toast(e.message, true); }); }; });
       $$('[data-rm]').forEach(function (b) { b.onclick = function () { if (confirm('Remove this player from the tournament?')) act(b, 'removeEntry', { id: b.getAttribute('data-rm') }, 'Removed'); }; });
+      $$('[data-email1]').forEach(function (b) {
+        b.onclick = function () {
+          var en = D.ent[b.getAttribute('data-email1')];
+          busy(b, api('notifyLinks', { tid: id, ids: [en.id] })).then(function (r) {
+            var ok = (r.sent || []).filter(function (x) { return x.email; }).length;
+            toast(DEMO ? 'Demo mode: email to ' + en.name + ' not really sent' : ok ? 'Player link emailed to ' + en.name : 'Email couldn\'t be sent (daily limit reached?) — use Copy or Text instead', !DEMO && !ok);
+          });
+        };
+      });
       $$('[data-copy]').forEach(function (b) { b.onclick = function () { copy(b.getAttribute('data-copy')); }; });
       $$('[data-call]').forEach(function (b) { b.onclick = function () { var mid = b.getAttribute('data-call'), sel = $('[data-tsel="' + mid + '"]'); act(b, 'callMatch', { id: mid, table: sel ? sel.value : '' }, function (r) { return 'Called to table ' + r.table; }); }; });
       $$('[data-callnext]').forEach(function (b) {
@@ -1274,12 +1283,25 @@
     }
 
     function showMessages(m, msgs) {
-      modal('<h2>Text the players</h2><p class="muted">Opens your phone\'s messaging app with the message ready to send.</p>' + msgs.map(function (x) {
-        var race = (m.stage === 'RR' && D.cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(D.cfg, m.race);
-        var text = D.nm(m.p1) + ' vs ' + D.nm(m.p2) + ' - Table ' + m.table + ' - ' + race + '\n' + D.T.t.name + ' · Score it here: ' + x.link;
-        return '<div class="card"><b>' + esc(x.name) + '</b><div class="row" style="margin-top:8px">' + (x.phone ? '<a class="btn primary sm" href="' + smsHref(x.phone, text) + '">Text ' + esc(x.phone) + '</a>' : '<span class="dim">No phone</span>') +
-          (x.email ? '<a class="btn sm" href="mailto:' + esc(x.email) + '?subject=' + encodeURIComponent(D.nm(m.p1) + ' vs ' + D.nm(m.p2) + ' - Table ' + m.table + ' - ' + race) + '&body=' + encodeURIComponent(text) + '">Email</a>' : '') + '</div></div>';
-      }).join('') + '<button class="btn block" data-close>Close</button>');
+      var race = (m.stage === 'RR' && D.cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(D.cfg, m.race);
+      var line = D.nm(m.p1) + ' vs ' + D.nm(m.p2) + ' - Table ' + m.table + ' - ' + race;
+      modal('<h2>Text / email the players</h2><p class="muted"><b>Email</b> sends the table email through the app. <b>Text</b> opens your phone\'s messaging app with the message ready.</p>' +
+        '<p style="font-size:13px"><b>' + esc(line) + '</b></p>' + msgs.map(function (x, i) {
+          var text = line + '\n' + D.T.t.name + ' · Score it here: ' + x.link;
+          return '<div class="card"><b>' + esc(x.name) + '</b><div class="muted" style="font-size:12px">' + esc(x.email || 'no email') + (x.phone ? ' · ' + esc(x.phone) : '') + '</div><div class="row" style="margin-top:8px">' +
+            (x.email ? '<button class="btn primary sm" data-sendmail="' + esc(x.entryId) + '">Email</button>' : '') +
+            (x.phone ? '<a class="btn sm" href="' + smsHref(x.phone, text) + '">Text</a>' : '') + '</div></div>';
+        }).join('') +
+        (msgs.some(function (x) { return x.email; }) ? '<button class="btn block" data-sendall="1" style="margin-bottom:8px">Email both players</button>' : '') +
+        '<button class="btn block ghost" data-close>Close</button>', function (c) {
+          function send(btn, entryId) {
+            busy(btn, api('emailMatch', { id: m.id, entryId: entryId || '' })).then(function (r) {
+              toast(DEMO ? 'Demo mode: email not really sent' : r.emailed ? 'Email sent (' + r.emailed + ')' : 'Email couldn\'t be sent — daily limit reached?', !DEMO && !r.emailed);
+            });
+          }
+          $$('[data-sendmail]', c).forEach(function (b) { b.onclick = function () { send(b, b.getAttribute('data-sendmail')); }; });
+          var all = $('[data-sendall]', c); if (all) all.onclick = function () { send(all, ''); };
+        });
     }
     function showQR() {
       var url = location.origin + location.pathname + '#/t/' + id;

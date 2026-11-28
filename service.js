@@ -499,10 +499,10 @@ var Service = (function () {
       var race = (m.stage === 'RR' && cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(cfg, m.race);
       return (a ? entryName(a, ps) : '?') + ' vs ' + (b ? entryName(b, ps) : '?') + ' - Table ' + m.table + ' - ' + race;
     }
-    function notifyMatch(t, m) {
+    function notifyMatch(t, m, onlyEntry) {
       var es = {}, ps = playersMap(); tEntries(t.id).forEach(function (e) { es[e.id] = e; });
       var line = matchLine(t, m, ps, es), msgs = [];
-      [m.p1, m.p2].forEach(function (id) {
+      [m.p1, m.p2].filter(function (id) { return !onlyEntry || id === onlyEntry; }).forEach(function (id) {
         var e = es[id]; if (!e) return;
         var text = line + '\n\n' + t.name + (m.label ? ' · ' + m.label : '') + '\nPlease head to Table ' + m.table + ' now.\n\nScore your match here: ' + portalLink(e);
         membersOf(e).forEach(function (x) { var p = ps[x.pid];
@@ -528,7 +528,7 @@ var Service = (function () {
       var es = {}; tEntries(t.id).forEach(function (e) { es[e.id] = e; });
       var ps = playersMap(), out = [];
       [m.p1, m.p2].forEach(function (id) { var e = es[id]; if (!e) return;
-        membersOf(e).forEach(function (x) { var p = ps[x.pid]; out.push({ name: playerName(p), phone: p && p.phone, email: p && p.email, link: portalLink(e) }); }); });
+        membersOf(e).forEach(function (x) { var p = ps[x.pid]; out.push({ entryId: e.id, name: playerName(p), phone: p && p.phone, email: p && p.email, link: portalLink(e) }); }); });
       return out;
     }
 
@@ -828,7 +828,13 @@ var Service = (function () {
       drawGroups: drawGroups, startRoundRobin: startRoundRobin, startBracket: startBracket,
       generateFinals: generateFinals, undoFinals: undoFinals,
       callMatch: callMatch, uncallMatch: uncallMatch, setPlan: setPlan, setRoundTime: setRoundTime, startPlay: startPlay, undoDraw: undoDraw, fillTables: fillTablesAction, editMatch: editMatch,
-      notifyLinks: notifyLinks, matchMessages: function (a) { var m = need('Matches', a.id); return { messages: messagesFor(need('Tournaments', m.tid), m) }; },
+      notifyLinks: notifyLinks,
+      emailMatch: function (a, me) {          // re-send the table-call email through Apps Script (not the director's mail app)
+        var m = need('Matches', a.id), t = need('Tournaments', m.tid);
+        if (!m.table) err('This match isn\'t on a table yet');
+        var res = notifyMatch(t, m, a.entryId || '') || [];
+        return { sent: res, emailed: res.filter(function (x) { return x.email; }).length };
+      }, matchMessages: function (a) { var m = need('Matches', a.id); return { messages: messagesFor(need('Tournaments', m.tid), m) }; },
       previewFinish: previewFinish, finalize: finalize, reopen: reopen
     };
     var WRITES = { login: 0, scoreMatch: 1, acceptInvite: 1 };
