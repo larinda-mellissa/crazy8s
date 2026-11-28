@@ -39,6 +39,74 @@
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function session() { return localStorage.getItem(SKEY) || ''; }
   function money(n) { n = Number(n) || 0; return '$' + n.toFixed(n % 1 ? 2 : 0); }
+
+  // ---- friendly money editor (Settings form + Money tab) ----
+  var PRESETS = [['Winner takes all', [100]], ['Top 2 · 60 / 40', [60, 40]], ['Top 3 · 50 / 30 / 20', [50, 30, 20]], ['Top 4 · 40 / 30 / 20 / 10', [40, 30, 20, 10]], ['Top 6 · 35 / 25 / 15 / 10 / 8 / 7', [35, 25, 15, 10, 8, 7]]];
+  function moneyEditor(c, players, playersLabel) {
+    var pct = (c.payoutPct && c.payoutPct.length ? c.payoutPct : [50, 30, 20]).map(Number), r = Number(c.roundTo) || 1;
+    var rounds = [[1, 'To the dollar'], [5, 'Down to $5'], [10, 'Down to $10'], [20, 'Down to $20']];
+    if (!rounds.some(function (x) { return x[0] === r; })) rounds.push([r, 'Down to $' + r]);
+    var perTeam = c.teamMode && c.teamMode !== 'singles' && c.feePer !== 'player';
+    return '<div class="moneyed" data-players="' + (players || 0) + '">' +
+      '<div class="mgrid">' +
+        '<label class="f">Entry fee<span class="affix"><i>$</i><input name="entryFee" inputmode="decimal" value="' + esc(c.entryFee || 0) + '"></span><small>' + (perTeam ? 'per team / pair' : 'per player') + '</small></label>' +
+        '<label class="f">Added money<span class="affix"><i>$</i><input name="addedMoney" inputmode="decimal" value="' + esc(c.addedMoney || 0) + '"></span><small>put in by the hall</small></label>' +
+        '<label class="f">House keeps<span class="affix suf"><input name="housePct" inputmode="decimal" value="' + esc(c.housePct || 0) + '"><i>%</i></span><small>of the entry fees</small></label>' +
+        '<label class="f">Round payouts<select name="roundTo">' + rounds.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === r ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select><small>keeps payouts to even amounts</small></label>' +
+      '</div>' +
+      '<div class="msplit"><div class="mhead"><b>How the prize money is split</b><span class="mtotal"></span></div>' +
+        '<div class="mpre">' + PRESETS.map(function (x, i) { return '<button type="button" class="btn sm ghost" data-mpre="' + i + '">' + x[0] + '</button>'; }).join('') + '</div>' +
+        '<div class="mplaces"></div>' +
+        '<button type="button" class="btn sm" data-madd>+ Add a place</button>' +
+        '<input type="hidden" name="payoutPct" value="' + esc(pct.join(', ')) + '">' +
+      '</div>' +
+      '<div class="mpreview"></div>' +
+      (playersLabel ? '' : '') +
+    '</div>';
+  }
+  function moneyPaint(box, keepFocus) {
+    var get = function (n) { return box.querySelector('[name="' + n + '"]'); };
+    var pct = get('payoutPct').value.split(/[ ,\/]+/).map(Number).filter(function (x) { return !isNaN(x) && x > 0; });
+    var places = box.querySelector('.mplaces');
+    var fee = Number(get('entryFee').value) || 0, added = Number(get('addedMoney').value) || 0, house = Number(get('housePct').value) || 0, r = Number(get('roundTo').value) || 1;
+    var n = Number(box.getAttribute('data-players')) || 0, example = !n; if (example) n = 16;
+    var collected = n * fee, fund = collected - collected * house / 100 + added;
+    var sum = pct.reduce(function (a, b) { return a + b; }, 0);
+    if (!keepFocus) {
+      places.innerHTML = pct.map(function (p, i) {
+        return '<div class="mplace"><span class="mpl">' + ordinal(i + 1) + '</span><span class="affix suf"><input data-mp-i="' + i + '" inputmode="decimal" value="' + p + '"><i>%</i></span><span class="mamt" data-mamt="' + i + '"></span>' +
+          (pct.length > 1 ? '<button type="button" class="btn sm ghost" data-mdel="' + i + '" title="Remove this place">✕</button>' : '') + '</div>';
+      }).join('');
+    }
+    pct.forEach(function (p, i) { var el = box.querySelector('[data-mamt="' + i + '"]'); if (el) el.textContent = '≈ ' + money(Math.floor(fund * p / 100 / r) * r); });
+    var t = box.querySelector('.mtotal'), ok = Math.abs(sum - 100) < 0.01;
+    t.className = 'mtotal ' + (ok ? 'ok' : 'bad'); t.textContent = ok ? '✓ Adds up to 100%' : 'Adds up to ' + (+sum.toFixed(2)) + '% — needs to be 100%';
+    box.querySelectorAll('[data-mpre]').forEach(function (b) { b.classList.toggle('on', PRESETS[+b.getAttribute('data-mpre')][1].join() === pct.join()); });
+    box.querySelector('.mpreview').innerHTML = (example ? 'Example with <b>16 players</b>: ' : 'With <b>' + n + ' paid</b>: ') +
+      money(collected) + ' in entries' + (house ? ' − ' + money(collected * house / 100) + ' house' : '') + (added ? ' + ' + money(added) + ' added' : '') + ' = <b>' + money(fund) + ' prize fund</b>';
+  }
+  function moneyPctFromRows(box) {
+    var vals = [].map.call(box.querySelectorAll('[data-mp-i]'), function (x) { return x.value.trim(); });
+    box.querySelector('[name="payoutPct"]').value = vals.join(', ');
+  }
+  document.addEventListener('input', function (ev) {
+    var box = ev.target.closest && ev.target.closest('.moneyed'); if (!box) return;
+    if (ev.target.hasAttribute('data-mp-i')) moneyPctFromRows(box);
+    moneyPaint(box, true);
+  });
+  document.addEventListener('change', function (ev) { var box = ev.target.closest && ev.target.closest('.moneyed'); if (box) moneyPaint(box, true); });
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('[data-mpre],[data-madd],[data-mdel]'); if (!b) return;
+    var box = b.closest('.moneyed'); if (!box) return; ev.preventDefault();
+    var h = box.querySelector('[name="payoutPct"]'), pct = h.value.split(/[ ,\/]+/).filter(Boolean);
+    if (b.hasAttribute('data-mpre')) pct = PRESETS[+b.getAttribute('data-mpre')][1].slice();
+    else if (b.hasAttribute('data-madd')) pct.push(0);
+    else pct.splice(+b.getAttribute('data-mdel'), 1);
+    h.value = pct.join(', '); moneyPaint(box);
+    if (b.hasAttribute('data-madd')) { var last = box.querySelectorAll('[data-mp-i]'); last = last[last.length - 1]; if (last) { last.select(); last.focus(); } }
+  });
+  function moneyInit(root) { (root || document).querySelectorAll('.moneyed:not([data-ready])').forEach(function (b) { b.setAttribute('data-ready', '1'); moneyPaint(b); }); }
+  if (window.MutationObserver) new MutationObserver(function () { if (document.querySelector('.moneyed:not([data-ready])')) moneyInit(); }).observe(document.documentElement, { childList: true, subtree: true });
   function fmtDate(d) {
     if (!d) return '';
     var dt = new Date(d + (String(d).length === 10 ? 'T12:00:00' : ''));
@@ -1069,11 +1137,7 @@
         })() +
         '<label class="chk"><input type="checkbox" name="autoCall" ' + (c.autoCall ? 'checked' : '') + '> Automatically call the next match when a table frees up</label>' +
         '<label class="chk"><input type="checkbox" name="notifyOnCall" ' + (c.notifyOnCall ? 'checked' : '') + '> Message both players (email / text) when their match is called</label></fieldset>' +
-        '<fieldset><legend>Money</legend><div class="fgrid"><label class="f">Entry fee ($)' + num('entryFee', c.entryFee, 'min="0" step="any"') + '</label>' +
-        '<label class="f">Added money ($)' + num('addedMoney', c.addedMoney, 'min="0" step="any"') + '</label>' +
-        '<label class="f">House / table fee (%)' + num('housePct', c.housePct, 'min="0" max="100" step="any"') + '</label>' +
-        '<label class="f">Round payouts down to ($)' + num('roundTo', c.roundTo, 'min="1"') + '</label></div>' +
-        '<label class="f">Payout % by place (1st, 2nd, 3rd…)<input name="payoutPct" value="' + esc(c.payoutPct.join(', ')) + '" placeholder="50, 30, 20"></label></fieldset>' +
+        '<fieldset><legend>Money</legend>' + moneyEditor(c, 0) + '</fieldset>' +
         '<div class="row"><button class="btn primary">' + (T ? 'Save changes' : 'Create tournament') + '</button><label class="chk"><input type="checkbox" id="asTpl"> Also save as template</label><input id="tplName" placeholder="Template name" style="max-width:240px" hidden></div></form>';
       var f = $('#tf');
       if (started) ['gameType', 'gameTypeB', 'format', 'finals', 'raceType', 'teamMode'].forEach(function (n) { f[n].disabled = true; });
@@ -1124,7 +1188,7 @@
       }
       $('#tCustom').onchange = function () { $('#tNamesWrap').hidden = !this.checked; if (this.checked) syncNames(Number($('#tCount').textContent) || 1); tablesFromUI(); };
       $('#tNames').oninput = tablesFromUI;
-      tablesFromUI();
+      tablesFromUI(); moneyInit(f);
       f.oninput = refresh; f.onchange = refresh; refresh();
       var tsel = $('#tpl'); if (tsel) tsel.onchange = function () { location.hash = '#/admin/new' + (tsel.value ? '/' + tsel.value : ''); };
       $('#asTpl').onchange = function () { $('#tplName').hidden = !this.checked; if (this.checked && !$('#tplName').value) $('#tplName').value = f.name.value; };
@@ -1356,14 +1420,8 @@
       return '<div class="grid g3" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr))">' +
         [[pv.paidCount + ' / ' + pv.players, 'Paid'], [money(pv.collected), 'Collected'], [money(pv.house), 'House (' + (cfg.housePct || 0) + '%)'], [money(pv.added), 'Added'], [money(pv.fund), 'Prize fund'], [money(pv.allocated), 'Paying out']]
           .map(function (x) { return '<div class="stat"><b>' + x[0] + '</b><span>' + x[1] + '</span></div>'; }).join('') + '</div>' +
-        '<div class="card" style="margin-top:12px"><h3>Payout split</h3><div class="fgrid">' +
-        '<label class="f">Payout % by place<input id="mPct" value="' + esc(pct.join(', ')) + '" placeholder="50, 30, 20"></label>' +
-        '<label class="f">Entry fee ($)<input id="mFee" inputmode="decimal" value="' + esc(cfg.entryFee) + '"></label>' +
-        '<label class="f">House (%)<input id="mHouse" inputmode="decimal" value="' + esc(cfg.housePct) + '"></label>' +
-        '<label class="f">Added money ($)<input id="mAdded" inputmode="decimal" value="' + esc(cfg.addedMoney) + '"></label>' +
-        '<label class="f">Round down to ($)<input id="mRound" inputmode="numeric" value="' + esc(cfg.roundTo) + '"></label></div>' +
-        '<div class="row"><button class="btn primary sm" data-a="saveMoney">Save</button><small class="' + (pctSum === 100 ? 'muted' : '') + '" style="' + (pctSum === 100 ? '' : 'color:#ff8a8f') + '">Adds up to ' + pctSum + '%' + (pctSum === 100 ? '' : ' — should be 100%') + '</small></div>' +
-        '<p class="hint" style="margin:8px 0 0">' + esc(amounts.join(' · ')) + '. Tied places share the combined amount. Use <b>Override $</b> below to set any one payout by hand.</p></div>' +
+        '<div class="card" style="margin-top:12px"><h3>Payout split</h3>' + moneyEditor(cfg, pv.paidCount || es.length) +
+        '<div class="row" style="margin-top:10px"><button class="btn primary sm" data-a="saveMoney">Save changes</button><small class="muted">Tied places share the combined amount. Use <b>Override $</b> below to set one payout by hand.</small></div></div>' +
         '<p class="hint">Places fill in automatically as players are knocked out, so you can pay people as they finish. They lock when you press Finish tournament.</p>' +
         '<div class="card flush"><div class="tbl-wrap"><table><thead><tr><th>Place</th><th>Player</th><th class="num">Payout</th><th class="num">Override $</th><th>Paid out</th></tr></thead><tbody>' +
         ranked.map(function (e) {
@@ -1405,7 +1463,7 @@
           else if (a === 'drawTeams') { if (confirm('Randomly group everyone who isn\'t in a ' + (D.cfg.teamMode === 'doubles' ? 'pair' : 'team') + ' yet?')) act(b, 'drawTeams', { tid: id }, function (r) { return r.made + ' made' + (r.leftover ? ', ' + r.leftover + ' left over' : ''); }); }
           else if (a === 'saveSeeds') { Promise.all($$('[data-seed]').map(function (i) { return api('updateEntry', { id: i.getAttribute('data-seed'), seed: i.value }); })).then(function () { toast('Seeds saved'); load(); }); }
           else if (a === 'saveTb') { Promise.all($$('[data-tb]').map(function (i) { return api('updateEntry', { id: i.getAttribute('data-tb'), tb: i.value }); })).then(function () { toast('Playoff order saved'); load(); }); }
-          else if (a === 'saveMoney') act(b, 'setMoney', { tid: id, payoutPct: $('#mPct').value, entryFee: $('#mFee').value, housePct: $('#mHouse').value, addedMoney: $('#mAdded').value, roundTo: $('#mRound').value }, 'Payout settings saved');
+          else if (a === 'saveMoney') (function () { var mb = $('.moneyed'), g = function (n) { return mb.querySelector('[name="' + n + '"]').value; }; act(b, 'setMoney', { tid: id, payoutPct: g('payoutPct'), entryFee: g('entryFee'), housePct: g('housePct'), addedMoney: g('addedMoney'), roundTo: g('roundTo') }, 'Payout settings saved'); })();
           else if (a === 'qr') showQR();
           else if (a === 'poster') posterForm();
           else if (a === 'gtSplit') {

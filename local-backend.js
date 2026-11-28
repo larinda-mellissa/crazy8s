@@ -29,6 +29,7 @@ var LocalBackend = (function () {
       sessionDel: function (t) { delete sessions[t]; if (opts.saveSessions) opts.saveSessions(sessions); },
       cacheGet: function () { return null; }, cachePut: function () { }, cacheDel: function () { },
       siteUrl: function () { return opts.siteUrl || ''; },
+      saveImage: function (name, mime, b64) { return 'data:' + mime + ';base64,' + b64; },   // demo: keep it in the browser
       lock: function (w, fn) { return fn(); },
       notify: function (msgs) { if (opts.onNotify) opts.onNotify(msgs); return msgs.map(function (m) { return { name: m.name, email: false, sms: false, demo: true }; }); }
     };

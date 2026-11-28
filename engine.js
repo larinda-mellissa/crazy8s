@@ -33,13 +33,13 @@ var Engine = (function () {
   /* ---------- default config ---------- */
   function defaults(cfg) {
     var c = {
-      gameType: '8', format: 'RR', finals: 'DE', raceType: 'wins',
+      gameType: '8', gameTypeB: '', format: 'RR', finals: 'DE', raceType: 'wins',
       raceA: 5, raceB: 4, raceFinal: 7, raceBFinal: '', gfReset: true,
       rrGames: 2, groupSize: 9, groups: 0, advance: 0, wildcards: -1,
       seeding: 'random', tables: ['1', '2', '3', '4', '5', '6', '7', '8'],
       autoCall: true, notifyOnCall: true,
       entryFee: 0, addedMoney: 0, housePct: 0, payoutPct: [50, 30, 20], roundTo: 5,
-      notes: '',
+      notes: '', groupTables: null, poster: '',
       // team events
       teamMode: 'singles',      // 'singles' | 'doubles' (scotch doubles, pairs) | 'teams' (team vs team = set of singles)
       jackJill: false,          // doubles: every pair must be one Jack + one Jill
@@ -53,9 +53,11 @@ var Engine = (function () {
     };
     cfg = cfg || {};
     for (var k in cfg) if (cfg[k] !== undefined && cfg[k] !== null) c[k] = cfg[k];
-    if (c.gameType === '9') c.raceType = 'wins';     // 9 ball is purely games won
+    c.gameType = String(c.gameType || '8'); c.gameTypeB = c.gameTypeB ? String(c.gameTypeB) : '';
+    if (c.gameTypeB === c.gameType) c.gameTypeB = '';
+    if (c.gameType !== '8') c.raceType = 'wins';     // 9 / 10 ball are purely games won
     if (c.teamMode === 'doubles') c.teamSize = 2; else c.jackJill = false;
-    if (c.gameType === '9') c.teamWin = 'wins';
+    if (c.gameType !== '8') c.teamWin = 'wins';
     if (c.teamMode === 'teams' && Number(c.playersPerSide) > Number(c.teamSize)) c.teamSize = Number(c.playersPerSide);
     if (!(Number(c.teamRounds) > 0) || Number(c.teamRounds) > Number(c.playersPerSide)) c.teamRounds = Number(c.playersPerSide) || 4;
     if (c.jackJill === 'true') c.jackJill = true;
@@ -107,7 +109,7 @@ var Engine = (function () {
   ================================================== */
   function rrSidePts(gameType, s) {
     if (!s) return { pts: 0, w: 0, e: 0 };
-    if (gameType === '9') return { pts: (s.r === 'W' || s.r === 'E') ? 1 : 0, w: (s.r === 'W' || s.r === 'E') ? 1 : 0, e: s.r === 'E' ? 1 : 0 };
+    if (gameType !== '8') return { pts: (s.r === 'W' || s.r === 'E') ? 1 : 0, w: (s.r === 'W' || s.r === 'E') ? 1 : 0, e: s.r === 'E' ? 1 : 0 };
     if (s.r === 'W') return { pts: 10, w: 1, e: 0 };
     if (s.r === 'E') return { pts: 13, w: 1, e: 1 };
     if (s.r === 'R') return { pts: 13, w: 0, e: 1 };
@@ -118,7 +120,7 @@ var Engine = (function () {
   function validRRGame(gameType, g) {
     if (!g || !g.a || !g.b) return 'Both players need a result';
     var a = g.a.r, b = g.b.r, win = { W: 1, E: 1 };
-    if (gameType === '9') {
+    if (gameType !== '8') {
       if (a === 'R' || b === 'R') return 'No response run-out in 9 ball';
       if (!!win[a] === !!win[b]) return 'Exactly one player wins each game';
       return '';
@@ -132,7 +134,7 @@ var Engine = (function () {
 
   function rackPts(cfg, rack, side) {
     var won = rack.w === side;
-    if (cfg.raceType === 'points' && cfg.gameType !== '9') {
+    if (cfg.raceType === 'points' && cfg.gameType === '8') {
       if (won) return 10;                 // ERO is worth 13 only in singles round robin games (rrSidePts)
       return Math.max(0, Math.min(7, Number(rack.n) || 0));
     }
@@ -142,7 +144,26 @@ var Engine = (function () {
   function matchRace(m) { return Number(m.race) || 0; }
 
   /* Totals + completion for any match */
+  /* the rules for one match: B-side matches can use a different game (e.g. 8 ball A side, 9 ball B side) */
+  function cfgFor(cfg, m) {
+    if (!cfg || !cfg.gameTypeB || !m || m.stage !== 'L') return cfg;
+    var c = {}; for (var k in cfg) c[k] = cfg[k];
+    c.gameType = cfg.gameTypeB; if (c.gameType !== '8') c.raceType = 'wins';
+    return c;
+  }
+  function gameLabel(cfg) {
+    return cfg.gameType + '-ball' + (cfg.gameTypeB ? ' A side · ' + cfg.gameTypeB + '-ball B side' : '');
+  }
+
   function computeMatch(m, cfg) {
+    cfg = cfgFor(cfg, m);
+    // director override: the final score typed in by a director replaces whatever was scored on the phone
+    var ov = m.override;
+    if (ov && ov.on) {
+      return { s1: Number(ov.s1) || 0, s2: Number(ov.s2) || 0, w1: Number(ov.w1) || 0, w2: Number(ov.w2) || 0, e1: Number(ov.e1) || 0, e2: Number(ov.e2) || 0,
+        mp1: Number(ov.s1) || 0, mp2: Number(ov.s2) || 0, played: 0, complete: true, winnerSide: Number(ov.winner) || 0, error: '', override: true,
+        rounds: [], ready: true, points: false, showRounds: 0, subs: [] };
+    }
     if (cfg.teamMode === 'teams') return teamCompute(m, cfg);
     var games = m.games || [], r = { s1: 0, s2: 0, w1: 0, w2: 0, e1: 0, e2: 0, played: games.length, complete: false, winnerSide: 0, error: '' };
     if (m.stage === 'RR') {
@@ -196,7 +217,7 @@ var Engine = (function () {
   }
   function gamePts(g, side) { if (!g || !g.w) return 0; return g.w === side ? 10 : Math.max(0, Math.min(7, Number(g.n) || 0)); }
   function teamCompute(m, cfg) {
-    var P = teamSide(cfg), R = teamRoundsOf(cfg), L = m.lineup || {}, g = m.games || [], pts = cfg.teamWin === 'points' && cfg.gameType !== '9';
+    var P = teamSide(cfg), R = teamRoundsOf(cfg), L = m.lineup || {}, g = m.games || [], pts = cfg.teamWin === 'points' && cfg.gameType === '8';
     var h1 = Number(L.hcp1) || 0, h2 = Number(L.hcp2) || 0;
     var r = { s1: 0, s2: 0, hcp1: h1, hcp2: h2, w1: 0, w2: 0, e1: 0, e2: 0, played: 0, complete: false, winnerSide: 0, error: '',
       N: P, R: R, points: pts, ready: !!(L.h && L.a && L.h.length === P && L.a.length === P), rounds: [], showRounds: R,
@@ -288,7 +309,7 @@ var Engine = (function () {
           });
           for (var k = 0; k < cluster.length; k++) {
             var nb = cluster[k + 1];
-            if (nb && nb.h2h === cluster[k].h2h && nb.wins === cluster[k].wins && nb.eros === cluster[k].eros && (nb.tb || 99) === (cluster[k].tb || 99)) { nb.tied = true; cluster[k].tied = true; }
+            if (nb && (nb.played || cluster[k].played) && nb.h2h === cluster[k].h2h && nb.wins === cluster[k].wins && nb.eros === cluster[k].eros && (nb.tb || 99) === (cluster[k].tb || 99)) { nb.tied = true; cluster[k].tied = true; }
           }
         }
         out = out.concat(cluster); i = j;
@@ -520,17 +541,17 @@ var Engine = (function () {
   function raceText(cfg, race) {
     if (cfg.teamMode === 'teams') {
       var N = teamSide(cfg);
-      if (cfg.teamWin === 'points' && cfg.gameType !== '9') return N + 'v' + teamRoundsOf(cfg) + ' match card · rounds + overall points';
+      if (cfg.teamWin === 'points' && cfg.gameType === '8') return N + 'v' + teamRoundsOf(cfg) + ' match card · rounds + overall points';
       return N + 'v' + N + ' · race to ' + race + ' wins';
     }
-    if (cfg.raceType === 'points' && cfg.gameType !== '9') return 'Race to ' + race + ' pts';
+    if (cfg.raceType === 'points' && cfg.gameType === '8') return 'Race to ' + race + ' pts';
     return 'Race to ' + race;
   }
 
   return {
     defaults: defaults, rrPlan: rrPlan, dealGroups: dealGroups, roundRobinPairs: roundRobinPairs, shuffle: shuffle,
     seedOrder: seedOrder, nextPow2: nextPow2, groupLetter: groupLetter,
-    rrSidePts: rrSidePts, validRRGame: validRRGame, rackPts: rackPts, computeMatch: computeMatch, koCompute: koCompute, teamCompute: teamCompute, teamPair: teamPair, teamSide: teamSide, teamRoundsOf: teamRoundsOf, gamePts: gamePts,
+    rrSidePts: rrSidePts, validRRGame: validRRGame, rackPts: rackPts, computeMatch: computeMatch, koCompute: koCompute, teamCompute: teamCompute, cfgFor: cfgFor, gameLabel: gameLabel, teamPair: teamPair, teamSide: teamSide, teamRoundsOf: teamRoundsOf, gamePts: gamePts,
     standings: standings, buildBracket: buildBracket, resolve: resolve, refreshRR: refreshRR, roundName: roundName,
     champion: champion, placements: placements, rankPoints: rankPoints, payouts: payouts, truthy: truthy, raceText: raceText
   };
