@@ -408,7 +408,7 @@ var Engine = (function () {
           return;
         }
         var c = computeMatch(m, cfg);
-        if (c.complete && c.winnerSide) {
+        if (c.complete && c.winnerSide && !truthy(m.pending)) {
           m.status = 'done'; m.winner = c.winnerSide === 1 ? p1 : p2; m.loser = c.winnerSide === 1 ? p2 : p1;
         } else {
           m.winner = ''; m.loser = '';
@@ -422,11 +422,11 @@ var Engine = (function () {
 
   /* Status for RR matches */
   function refreshRR(m, cfg) {
-    var c = computeMatch(m, cfg);
-    if (c.complete) m.status = 'done';
+    var c = computeMatch(m, cfg), fin = c.complete && !truthy(m.pending);
+    if (fin) m.status = 'done';
     else if (m.status === 'done') m.status = m.table ? 'live' : 'ready';
-    m.winner = c.complete ? (c.winnerSide === 1 ? m.p1 : c.winnerSide === 2 ? m.p2 : '') : '';
-    m.loser = c.complete ? (c.winnerSide === 1 ? m.p2 : c.winnerSide === 2 ? m.p1 : '') : '';
+    m.winner = fin ? (c.winnerSide === 1 ? m.p1 : c.winnerSide === 2 ? m.p2 : '') : '';
+    m.loser = fin ? (c.winnerSide === 1 ? m.p2 : c.winnerSide === 2 ? m.p1 : '') : '';
     return c;
   }
 

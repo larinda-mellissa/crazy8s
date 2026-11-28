@@ -13,7 +13,7 @@ var Service = (function () {
     Tournaments: ['id', 'name', 'date', 'status', 'gameType', 'format', 'config', 'champion', 'created', 'createdBy', 'updated'],
     Entries: ['id', 'tid', 'pid', 'paid', 'amount', 'grp', 'seed', 'wildcard', 'tb', 'place', 'payout', 'payoutOverride', 'paidOut', 'rankPts', 'key', 'created', 'members', 'team', 'role', 'hcp'],
     Matches: ['id', 'tid', 'seq', 'stage', 'grp', 'round', 'pos', 'label', 'src1', 'src2', 'p1', 'p2', 'race', 'table', 'status', 'games',
-      's1', 's2', 'e1', 'e2', 'winner', 'loser', 'calledAt', 'startedAt', 'doneAt', 'updated', 'updatedBy', 'lineup', 'plan', 'planOrder', 'time'],
+      's1', 's2', 'e1', 'e2', 'winner', 'loser', 'calledAt', 'startedAt', 'doneAt', 'updated', 'updatedBy', 'lineup', 'plan', 'planOrder', 'time', 'pending'],
     MatchHistory: null,
     Templates: ['id', 'name', 'config', 'created'],
     Invites: ['id', 'token', 'name', 'email', 'invitedBy', 'created', 'expires', 'usedBy', 'usedAt'],
@@ -606,11 +606,13 @@ var Service = (function () {
 
     /* ---------------- scoring ---------------- */
     function canScore(m, key, session) {
-      if (isDirector(session)) return 'director';
-      if (!key) return '';
-      var e = store.list('Entries').filter(function (x) { return x.key === key && x.tid === m.tid; })[0];
-      if (e && (e.id === m.p1 || e.id === m.p2)) return e.id;
-      return '';
+      // A player link always acts as that player (even if a director is signed in on the same phone).
+      if (key) {
+        var e = store.list('Entries').filter(function (x) { return x.key === key && x.tid === m.tid; })[0];
+        if (e && (e.id === m.p1 || e.id === m.p2)) return e.id;
+        if (!isDirector(session)) return '';
+      }
+      return isDirector(session) ? 'director' : '';
     }
 
     function scoreMatch(a, session) {
@@ -623,6 +625,8 @@ var Service = (function () {
       if (!m.p1 || !m.p2 || m.p1 === 'BYE' || m.p2 === 'BYE') err('This match is not ready yet');
       if (m.status === 'void') err('This match is not needed');
       if (m.status === 'waiting') err('This match is not ready yet');
+      if (!dir && m.status === 'ready') err('Wait until your match is called to a table');
+      if (!dir && m.status === 'done') err('This result has been confirmed — ask a director if it needs changing');
       var all = tMatches(t.id);
       var games = sanitizeGames(a.games || [], m.stage, cfg.teamMode === 'teams');
       if (cfg.teamMode === 'teams') {
@@ -656,6 +660,27 @@ var Service = (function () {
       if (!m.startedAt && games.length) m.startedAt = P.now();
       if (m.status === 'ready' && games.length) { m.status = 'live'; }
       m.s1 = c.s1; m.s2 = c.s2; m.e1 = c.e1; m.e2 = c.e2; m.updated = P.now(); m.updatedBy = dir ? 'director' : who;
+      m.pending = !dir && c.complete;          // players must press "Confirm result"; directors' scores count straight away
+      settle(t, m, cfg, all, wasDone);
+      log(dir ? 'director' : 'player', 'score', m.id + ' ' + c.s1 + '-' + c.s2 + (m.pending ? ' (awaiting confirm)' : ''));
+      return { match: m };
+    }
+
+    function confirmMatch(a, session) {
+      var m = need('Matches', a.id), t = need('Tournaments', m.tid), cfg = cfgOf(t);
+      var who = canScore(m, a.key, session);
+      if (!who) err('You can only confirm your own matches');
+      if (m.status === 'done') return { match: m };
+      var c = E.computeMatch(m, cfg);
+      if (!c.complete) err('The match isn\'t finished yet');
+      m.pending = false; m.updated = P.now();
+      settle(t, m, cfg, tMatches(t.id), false);
+      log(who === 'director' ? 'director' : 'player', 'confirm', m.id + ' ' + c.s1 + '-' + c.s2);
+      return { match: m };
+    }
+
+    /* apply a result: standings / bracket advancement, free the table, auto-call, champion */
+    function settle(t, m, cfg, all, wasDone) {
       var freed = '';
       if (m.stage === 'RR') {
         E.refreshRR(m, cfg);
@@ -675,8 +700,6 @@ var Service = (function () {
         var ch = E.champion(tMatches(t.id)); if (ch && t.champion !== ch) t.champion = ch; else if (!ch) t.champion = '';
       }
       touch(t);
-      log(dir ? 'director' : 'player', 'score', m.id + ' ' + c.s1 + '-' + c.s2);
-      return { match: m };
     }
 
     function sanitizeGames(g, stage, team) {
@@ -699,7 +722,7 @@ var Service = (function () {
         var all = tMatches(t.id);
         var down = all.filter(function (x) { return (x.src1 === 'W:' + m.id || x.src2 === 'W:' + m.id || x.src1 === 'L:' + m.id || x.src2 === 'L:' + m.id || x.src1 === 'RESET:' + m.id) && (x.games || []).length; });
         if (down.length) err('Reset ' + down[0].label + ' first');
-        m.games = []; m.lineup = {}; m.s1 = m.s2 = m.e1 = m.e2 = 0; m.doneAt = ''; m.startedAt = '';
+        m.games = []; m.lineup = {}; m.s1 = m.s2 = m.e1 = m.e2 = 0; m.doneAt = ''; m.startedAt = ''; m.pending = false;
         if (m.stage === 'RR') { m.status = m.table ? 'live' : 'ready'; m.winner = m.loser = ''; store.update('Matches', m); }
         else { if (m.status === 'done') m.status = m.table ? 'live' : 'ready'; E.resolve(all, cfgOf(t)); all.forEach(function (x) { store.update('Matches', x); }); }
       } else store.update('Matches', m);
@@ -795,6 +818,7 @@ var Service = (function () {
         var r = tournamentPayload(e.tid, false); r.me = e.id; return r;
       },
       scoreMatch: function (a, s) { return scoreMatch(a, s); },
+      confirmMatch: function (a, s) { return confirmMatch(a, s); },
       history: function () { return history(); },
       logout: function (a, s) { if (s) P.sessionDel(s); return { ok: true }; },
       changePassword: function () { err('Please sign in'); },
@@ -837,7 +861,7 @@ var Service = (function () {
       }, matchMessages: function (a) { var m = need('Matches', a.id); return { messages: messagesFor(need('Tournaments', m.tid), m) }; },
       previewFinish: previewFinish, finalize: finalize, reopen: reopen
     };
-    var WRITES = { login: 0, scoreMatch: 1, acceptInvite: 1 };
+    var WRITES = { login: 0, scoreMatch: 1, confirmMatch: 1, acceptInvite: 1 };
 
     function handle(action, args, session) {
       args = args || {};

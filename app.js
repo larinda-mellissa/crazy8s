@@ -258,7 +258,7 @@
 
   function tableCard(D, m, actions) {
     var c = E.computeMatch(m, D.cfg);
-    return '<div class="tbl busy"><div class="row between"><span class="no">' + (m.table ? 'Table ' + esc(m.table) : 'In play') + '</span><span class="pill live">Live</span></div>' +
+    return '<div class="tbl busy"><div class="row between"><span class="no">' + (m.table ? 'Table ' + esc(m.table) : 'In play') + '</span>' + (E.truthy(m.pending) ? '<span class="pill gold">Awaiting confirm</span>' : '<span class="pill live">Live</span>') + '</div>' +
       '<div class="vs"><span>' + esc(D.nm(m.p1)) + '</span><span class="sc">' + c.s1 + '</span><span>' + esc(D.nm(m.p2)) + '</span><span class="sc">' + c.s2 + '</span></div>' +
       '<small>' + esc(m.label) + (D.num[m.id] ? ' · M' + D.num[m.id] : '') + ' · ' + esc(raceLabel(D.cfg, m)) + '</small>' + (actions || '') + '</div>';
   }
@@ -365,6 +365,7 @@
         var ready = mine.filter(function (m) { return m.status === 'ready'; });
         var done = mine.filter(function (m) { return m.status === 'done'; });
         var waiting = mine.filter(function (m) { return m.status === 'waiting'; });
+        var pendingConfirm = live.filter(function (m) { return E.truthy(m.pending); })[0];
         var cur = live[0] || ready[0];
         var callSig = live[0] ? live[0].id + '@' + live[0].table : '';
         if (lastCall !== null && callSig && callSig !== lastCall) {      // newly called to a table: buzz + flash
@@ -378,9 +379,9 @@
           var opp = cur.p1 === me ? cur.p2 : cur.p1;
           html += '<div class="banner" style="margin-top:14px">' + (cur.status === 'live' && cur.table ? '<div class="tableno" style="font:700 15px var(--disp);letter-spacing:.14em;color:var(--red3)">GO TO TABLE ' + esc(cur.table) + '</div>' : '<div class="muted">Your next match</div>') +
             '<b>vs ' + esc(D.nm(opp)) + '</b><div class="muted">' + esc(cur.label) + ' · ' + esc(raceLabel(D.cfg, cur)) + '</div>' +
-            (cur.status !== 'live' && (cur.time || cur.plan) ? '<div style="margin-top:6px;color:var(--yellow);font-weight:700">' + (cur.time ? fmtTime(cur.time) : '') + (cur.time && cur.plan ? ' · ' : '') + (cur.plan ? 'Table ' + esc(cur.plan) : '') + '</div>' : '') +
-            (t.status === 'drawn' ? '<div class="muted" style="margin-top:8px">Play hasn\'t started yet — you\'ll get a message when you\'re called.</div>' :
-            '<a class="btn primary lg block" style="margin-top:12px" href="#/s/' + cur.id + '/' + key + '">' + ((cur.games || []).length ? 'Continue scoring' : 'Score this match') + '</a>') + '</div>';
+            (cur.status !== 'live' && cur.time ? '<div style="margin-top:6px;color:var(--yellow);font-weight:700">Planned for ' + fmtTime(cur.time) + '</div>' : '') +
+            (cur.status !== 'live' ? '<div class="muted" style="margin-top:8px"><b>Waiting for a table.</b> ' + (t.status === 'drawn' ? 'Play hasn\'t started yet. ' : '') + 'This page will show your table as soon as you\'re called, and you\'ll get an email.</div>' :
+            '<a class="btn primary lg block" style="margin-top:12px" href="#/s/' + cur.id + '/' + key + '">' + (E.truthy(cur.pending) ? 'Confirm the result' : (cur.games || []).length ? 'Continue scoring' : 'Score this match') + '</a>') + '</div>';
         } else if (t.status === 'complete') {
           html += '<div class="banner"><b>Finished ' + esc(D.ent[me].place ? ordinal(D.ent[me].place) : '') + '</b>' + (D.ent[me].payout ? '<div>Prize: ' + money(D.ent[me].payout) + '</div>' : '') + '</div>';
         } else {
@@ -436,19 +437,29 @@
       var D = st.D, m = st.m, cfg = D.cfg, t = D.T.t;
       var c = E.computeMatch({ stage: m.stage, race: m.race, games: st.games, lineup: m.lineup }, cfg);
       var n1 = D.nm(m.p1), n2 = D.nm(m.p2);
-      var locked = t.status === 'complete' || ['waiting', 'void', 'bye'].indexOf(m.status) >= 0;
+      var notCalled = !isDir && m.status === 'ready';
+      var confirmed = m.status === 'done';
+      var readOnly = !isDir && confirmed;
+      var locked = t.status === 'complete' || ['waiting', 'void', 'bye'].indexOf(m.status) >= 0 || notCalled;
       var done = c.complete;
+      st.readOnly = readOnly;
       var head = '<div class="row between"><a class="btn sm ghost" href="' + back() + '">← Back</a><small>' + esc(t.name) + '</small></div>' +
         '<div class="score-head" style="margin-top:8px">' + (m.table ? '<div class="tableno">Table ' + esc(m.table) + '</div>' : '') +
         '<h2 style="margin:2px 0">' + esc(m.label) + '</h2><small>' + esc(raceLabel(cfg, m)) + (m.stage === 'RR' && cfg.gameType === '8' ? ' · Win 10 · ERO 13 · Loser = balls made' : '') + '</small></div>';
       var tp = cfg.teamMode === 'teams' && c.points;
       var board = '<div class="board">' + sideBox(n1, c.s1, c.e1, c.winnerSide === 1 && done, c.s1 > c.s2, tp ? 'Match total ' + (c.mp1 || 0) : '') + sideBox(n2, c.s2, c.e2, c.winnerSide === 2 && done, c.s2 > c.s1, tp ? 'Match total ' + (c.mp2 || 0) : '') + '</div>';
       var body = '';
-      if (locked) body = '<div class="card empty">' + (m.status === 'waiting' ? 'Waiting for players from earlier matches.' : m.status === 'bye' ? 'Bye — no match to play.' : m.status === 'void' ? 'Not needed.' : 'Tournament complete.') + '</div>';
+      if (locked) body = '<div class="card empty">' + (notCalled ? '<b>Waiting for a table.</b><br>Scoring opens when this match is called — you\'ll see the table number here and get an email.' : m.status === 'waiting' ? 'Waiting for players from earlier matches.' : m.status === 'bye' ? 'Bye — no match to play.' : m.status === 'void' ? 'Not needed.' : 'Tournament complete.') + '</div>';
+      else if (readOnly) body = cfg.teamMode === 'teams' ? teamEditor(D, m, c, n1, n2) : '';
       else if (cfg.teamMode === 'teams') body = teamEditor(D, m, c, n1, n2);
       else if (m.stage === 'RR') body = rrEditor(D, m, n1, n2);
       else body = koEditor(D, m, c, n1, n2);
-      if (done && !locked) body = '<div class="banner"><b>' + (c.winnerSide ? esc(c.winnerSide === 1 ? n1 : n2) + ' wins' : 'Match drawn') + '</b><div class="muted">Result saved. ' + (isDir ? '' : 'Head back to your page for your next match.') + '</div>' +
+      var winTxt = c.winnerSide ? esc(c.winnerSide === 1 ? n1 : n2) + ' wins ' + (c.winnerSide === 1 ? c.s1 + '–' + c.s2 : c.s2 + '–' + c.s1) : 'Match drawn ' + c.s1 + '–' + c.s2;
+      if (done && !locked && !confirmed && !st.dirty && !st.saving && E.truthy(m.pending)) body = '<div class="banner"><div class="muted">Check the score</div><b>' + winTxt + '</b>' +
+        '<div class="muted" style="margin-top:4px">If it\'s right, confirm it. Once confirmed it can\'t be changed (only a director can).</div>' +
+        '<button class="btn primary lg block" style="margin-top:12px" data-act="confirm">✓ Confirm result</button>' +
+        '<div class="muted" style="margin-top:8px;font-size:13px">Something wrong? Fix it below first.</div></div>' + body;
+      else if (done && !locked && (confirmed || isDir)) body = '<div class="banner"><b>' + winTxt + '</b><div class="muted">' + (confirmed ? 'Result confirmed.' : 'Result saved.') + ' ' + (isDir ? '' : 'Head back to your page for your next match.') + '</div>' +
         '<a class="btn primary" style="margin-top:10px" href="' + back() + '">' + (isDir ? 'Back to tables' : 'My next match') + '</a></div>' + body;
       app.innerHTML = head + board + body + (st.saving ? '<p class="dim" style="text-align:center">Saving…</p>' : '');
       bind(D, m, c);
@@ -474,7 +485,7 @@
           '<div class="board" style="margin-top:0"><button class="btn primary rackbtn" data-rack="1">+ Rack<br><small>' + esc(n1) + '</small></button>' +
           '<button class="btn primary rackbtn" data-rack="2">+ Rack<br><small>' + esc(n2) + '</small></button></div>';
       }
-      html += '<div class="card"><div class="row between"><h3 style="margin:0">Racks</h3>' + (st.games.length ? '<button class="btn sm danger" data-act="undo">Undo last rack</button>' : '') + '</div><div class="rackhist" style="margin-top:8px">' +
+      html += '<div class="card"><div class="row between"><h3 style="margin:0">Racks</h3>' + (st.games.length && !st.readOnly ? '<button class="btn sm danger" data-act="undo">Undo last rack</button>' : '') + '</div><div class="rackhist" style="margin-top:8px">' +
         (st.games.length ? st.games.map(function (g, i) {
           var who = g.w === 1 ? n1 : n2;
           return '<span class="rk ' + (g.e ? 'e' : '') + '">' + (i + 1) + '. ' + esc(who.split(' ')[0]) + (g.e ? ' ERO' : '') + (pts ? ' (' + 10 + '–' + (g.n || 0) + ')' : '') + '</span>';
@@ -499,7 +510,7 @@
           '<button class="btn primary block" data-act="saveLineup" style="margin-top:8px">Lock in line-ups & start</button></div>';
       }
       var NR = c.showRounds, nmOf = function (list, pid) { var x = list.filter(function (y) { return y.pid === pid; })[0]; return x ? x.name : '—'; };
-      var canEdit = !c.complete || isDir;
+      var canEdit = isDir || m.status !== 'done';
       function slot(side, idx, r) {             // which game slot a player is in for round r
         var rot = (c.points && r >= R) ? R - 1 : r % P;
         var b = side === 'h' ? idx : ((idx - rot) % P + P) % P;
@@ -625,6 +636,12 @@
     function bind(D, m, c) {
       var cfg = D.cfg;
       var ero = $('#ero'); if (ero) ero.onchange = function () { st.ero = ero.checked; };
+      var cf = $('[data-act=confirm]'); if (cf) cf.onclick = function () {
+        st.saving = true;
+        busy(cf, api('confirmMatch', { id: mid, key: isDir ? '' : key })).then(function (r) {
+          st.saving = false; st.m = r.match; st.games = JSON.parse(JSON.stringify(r.match.games || [])); toast('Result confirmed'); draw();
+        }, function () { st.saving = false; load(); });
+      };
       $$('[data-rack]').forEach(function (b) {
         b.onclick = function () {
           var w = Number(b.getAttribute('data-rack'));
