@@ -70,6 +70,31 @@
     return p.then(function (r) { if (btn) { btn.disabled = false; btn.innerHTML = btn._t; } return r; },
       function (e) { if (btn) { btn.disabled = false; btn.innerHTML = btn._t; } toast(e.message, true); throw e; });
   }
+  /* shrink a picture on the device before upload (posters) */
+  function shrinkImage(file, maxSide) {
+    return new Promise(function (resolve, reject) {
+      if (!/^image\//.test(file.type)) return reject(new Error('Please choose a picture file (JPG or PNG)'));
+      var rd = new FileReader();
+      rd.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var k = Math.min(1, maxSide / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k);
+          var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); cx.drawImage(img, 0, 0, w, h);
+          resolve(cv.toDataURL('image/jpeg', 0.85));
+        };
+        img.onerror = function () { reject(new Error('That picture couldn\'t be opened')); };
+        img.src = rd.result;
+      };
+      rd.onerror = function () { reject(new Error('That file couldn\'t be read')); };
+      rd.readAsDataURL(file);
+    });
+  }
+  function showPoster(url, title) {
+    modal('<div style="text-align:center"><img src="' + esc(url) + '" alt="' + esc(title || 'Poster') + '" style="max-width:100%;max-height:78vh;border-radius:8px"></div>' +
+      '<div class="row" style="justify-content:center;margin-top:10px"><a class="btn sm" href="' + esc(url) + '" target="_blank" rel="noopener">Open full size</a><button class="btn sm primary" data-close>Close</button></div>');
+  }
+  window.__showPoster = showPoster;
   function smsHref(phone, text) { return 'sms:' + String(phone || '').replace(/[^\d+]/g, '') + '?&body=' + encodeURIComponent(text); }
 
   function api(action, args) {
@@ -104,6 +129,7 @@
   }
 
   function raceLabel(cfg, m) {
+    cfg = E.cfgFor(cfg, m);
     if (cfg.teamMode === 'teams') return E.raceText(cfg, m.race);
     if (m.stage === 'RR') return m.race + ' games';
     return E.raceText(cfg, m.race);
@@ -168,9 +194,10 @@
   }
   function tcard(t) {
     var c = t.config;
-    return '<a class="card tcard" href="#/t/' + t.id + '"><div class="row between"><span class="when">' + esc(fmtDate(t.date)) + '</span>' +
+    var up = t.status === 'registration' || t.status === 'drawn';
+    return '<a class="card tcard" href="#/t/' + t.id + '">' + (c.poster && up ? '<img class="tposter" src="' + esc(c.poster) + '" alt="" loading="lazy">' : '') + '<div class="row between"><span class="when">' + esc(fmtDate(t.date)) + '</span>' +
       '<span class="pill ' + (t.status === 'complete' ? 'done' : (t.status === 'registration' || t.status === 'drawn') ? '' : 'live') + '">' + esc(t.statusLabel) + '</span></div>' +
-      '<h2 style="margin:6px 0">' + esc(t.name) + '</h2><div class="kv"><span><b>' + c.gameType + '-ball</b></span><span>' + formatName(c) + '</span><span>' + (t.players || 0) + ' players</span></div>' +
+      '<h2 style="margin:6px 0">' + esc(t.name) + '</h2><div class="kv"><span><b>' + E.gameLabel(c) + '</b></span><span>' + formatName(c) + '</span><span>' + (t.players || 0) + ' players</span></div>' +
       (t.champion ? '' : '') + '</a>';
   }
   function formatName(c) {
@@ -203,9 +230,12 @@
       app.innerHTML =
         '<div class="row between"><div><div class="when muted" style="font:600 13px var(--disp);letter-spacing:.1em;text-transform:uppercase;color:var(--red3)">' + esc(fmtDate(t.date)) + '</div>' +
         '<h1 style="margin:2px 0 4px">' + esc(t.name) + '</h1>' +
-        '<div class="kv"><span><b>' + cfg.gameType + '-ball</b></span><span>' + formatName(cfg) + '</span>' + raceSummary(cfg) + '<span>' + D.T.entries.length + ' players</span><span class="pill ' + (t.status === 'complete' ? 'done' : (t.status === 'registration' || t.status === 'drawn') ? '' : 'live') + '">' + esc(t.statusLabel) + '</span></div></div>' +
+        '<div class="kv"><span><b>' + E.gameLabel(cfg) + '</b></span><span>' + formatName(cfg) + '</span>' + raceSummary(cfg) + '<span>' + D.T.entries.length + ' players</span><span class="pill ' + (t.status === 'complete' ? 'done' : (t.status === 'registration' || t.status === 'drawn') ? '' : 'live') + '">' + esc(t.statusLabel) + '</span></div></div>' +
         (champ ? '<div class="card" style="margin:0;text-align:center"><small>CHAMPION</small><div class="champ">🏆 ' + esc(champ) + '</div></div>' : '') + '</div>' +
         (cfg.notes ? '<p class="muted">' + esc(cfg.notes) + '</p>' : '') +
+        (cfg.poster ? ((t.status === 'registration' || t.status === 'drawn')
+          ? '<div class="poster-wrap"><img class="poster" src="' + esc(cfg.poster) + '" alt="Tournament poster" onclick="window.__showPoster(this.src)"></div>'
+          : '<p><button class="btn sm ghost" onclick="window.__showPoster(\'' + esc(cfg.poster).replace(/'/g, '') + '\')">🖼 View poster</button></p>') : '') +
         '<div class="tabs">' + tabs.map(function (x) { return '<a href="#/t/' + id + (x[0] ? '/' + x[0] : '') + '" class="' + (x[0] === cur ? 'on' : '') + '">' + x[1] + '</a>'; }).join('') + '</div>' +
         '<div id="tabBody"></div><p class="dim" style="font-size:12px;text-align:center">Updates automatically · last refreshed ' + new Date().toLocaleTimeString() + '</p>';
       var body = $('#tabBody');
@@ -222,16 +252,16 @@
     var s = [];
     if (cfg.teamMode === 'doubles') s.push(cfg.jackJill ? 'Jack & Jill scotch doubles' : 'Scotch doubles');
     if (cfg.teamMode === 'teams') {
-      var N = cfg.playersPerSide, ptsT = cfg.teamWin === 'points' && cfg.gameType !== '9';
+      var N = cfg.playersPerSide, ptsT = cfg.teamWin === 'points' && cfg.gameType === '8';
       s.push('Teams ' + N + 'v' + (ptsT ? E.teamRoundsOf(cfg) : N) + ' · ' + (ptsT ? 'match card' : 'race to game wins'));
       if (cfg.format === 'RR' && !ptsT) s.push('RR race to ' + cfg.raceRR);
       if (ptsT) return '<span>' + esc(s.join(' · ')) + '</span>';
     }
     if (cfg.format === 'RR' && cfg.teamMode !== 'teams') s.push(cfg.rrGames + ' games per RR match');
-    var unit = cfg.raceType === 'points' && cfg.gameType !== '9' ? ' pts' : '';
+    var unit = cfg.raceType === 'points' && cfg.gameType === '8' ? ' pts' : '';
     s.push('A-side race to ' + cfg.raceA + unit);
     var de = cfg.format === 'DE' || (cfg.format === 'RR' && cfg.finals === 'DE');
-    if (de) s.push('B-side ' + cfg.raceB + unit);
+    if (de) s.push('B-side ' + cfg.raceB + (cfg.gameTypeB && cfg.gameTypeB !== '8' ? '' : unit));
     if (cfg.raceFinal) s.push('Final ' + cfg.raceFinal + unit);
     return '<span>' + esc(s.join(' · ')) + '</span>';
   }
@@ -269,7 +299,8 @@
     Object.keys(D.st).sort().forEach(function (g) {
       var rows = D.st[g], ms = D.rr.filter(function (m) { return m.grp === g; });
       var done = ms.filter(function (m) { return m.status === 'done'; }).length;
-      html += '<div class="card flush"><div class="row between" style="padding:12px 14px"><h3 style="margin:0">Group ' + g + '</h3><small>' + done + '/' + ms.length + ' matches</small></div><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Player</th><th class="num">P</th><th class="num">Score</th><th class="num">W</th><th class="num">ERO</th>' + (admin ? '<th class="num">Tie</th>' : '') + '</tr></thead><tbody>' +
+      var gtabs = (D.cfg.groupTables || {})[g] || [];
+      html += '<div class="card flush"><div class="row between" style="padding:12px 14px"><h3 style="margin:0">Group ' + g + (gtabs.length ? ' <span class="muted" style="font:500 13px var(--font);text-transform:none">· Table' + (gtabs.length > 1 ? 's ' : ' ') + esc(gtabs.join(', ')) + '</span>' : '') + '</h3><small>' + done + '/' + ms.length + ' matches</small></div><div class="tbl-wrap"><table><thead><tr><th>#</th><th>Player</th><th class="num">P</th><th class="num">Score</th><th class="num">W</th><th class="num">ERO</th>' + (admin ? '<th class="num">Tie</th>' : '') + '</tr></thead><tbody>' +
         rows.map(function (r) {
           var e = D.ent[r.id];
           return '<tr class="' + (r.pos <= adv ? 'q' : '') + '"><td>' + r.pos + '</td><td>' + esc(D.names[r.id]) + (r.tied ? ' <span class="pill" title="Tied on every tie-breaker — one game playoff">tie</span>' : '') + (e && e.wildcard ? ' <span class="pill wc">WC</span>' : '') + '</td>' +
@@ -290,7 +321,7 @@
       '<div class="pl ' + (w1 ? 'w' : w2 ? 'l' : '') + '"><span>' + seed(m.p1) + esc(D.nm(m.p1, m.src1)) + '</span><span class="s">' + (showScore ? c.s1 : '') + '</span></div>' +
       '<div class="pl ' + (w2 ? 'w' : w1 ? 'l' : '') + '"><span>' + seed(m.p2) + esc(D.nm(m.p2, m.src2)) + '</span><span class="s">' + (showScore ? c.s2 : '') + '</span></div>';
     var cls = 'bm ' + (m.status === 'live' ? 'live' : m.status === 'bye' ? 'bye' : m.status === 'void' ? 'void' : '');
-    if (admin && (m.status === 'ready' || m.status === 'live' || m.status === 'done')) return '<a class="' + cls + '" style="display:block;color:inherit;text-decoration:none" href="#/s/' + m.id + '/d">' + inner + '</a>';
+    if (admin && m.p1 && m.p2 && m.p1 !== 'BYE' && m.p2 !== 'BYE') return '<div class="' + cls + '" style="cursor:pointer" data-mp="' + m.id + '">' + inner + '</div>';
     return '<div class="' + cls + '">' + inner + '</div>';
   }
 
@@ -322,12 +353,13 @@
         var c = E.computeMatch(m, D.cfg), show = m.status === 'done' || m.status === 'live';
         var w1 = m.winner && m.winner === m.p1, w2 = m.winner && m.winner === m.p2;
         var st = m.status === 'live' ? '<span class="pill live">' + (m.table ? 'Table ' + esc(m.table) : 'Live') + '</span>' : m.status === 'done' ? '<span class="pill done">Final</span>' : '<span class="pill">' + esc(m.status) + '</span>';
+        if (m.override && m.override.on) st += ' <span class="pill gold" title="' + esc('Set by ' + (m.override.by || 'director') + (m.override.note ? ': ' + m.override.note : '')) + '">' + (m.override.note && /forfeit/i.test(m.override.note) ? 'Forfeit' : 'Director') + '</span>';
         var mine = meId && (m.p1 === meId || m.p2 === meId);
         var when = (m.status === 'ready' || m.status === 'waiting') && (m.time || m.plan) ? '<br><small style="color:var(--yellow)">' + (m.time ? fmtTime(m.time) : '') + (m.time && m.plan ? ' · ' : '') + (m.plan ? 'Table ' + esc(m.plan) : '') + '</small>' : '';
         return '<tr' + (mine ? ' style="background:rgba(142,17,24,.15)"' : '') + '><td><small>' + esc(m.stage === 'RR' ? 'Grp ' + m.grp + ' · R' + m.round : 'M' + D.num[m.id] + ' · ' + m.label) + '</small>' + when + '</td>' +
           '<td style="' + (w1 ? 'color:var(--gold);font-weight:700' : '') + '">' + esc(D.nm(m.p1, m.src1)) + '</td><td class="num"><b>' + (show ? c.s1 : '') + '</b></td><td class="num"><b>' + (show ? c.s2 : '') + '</b></td>' +
           '<td style="' + (w2 ? 'color:var(--gold);font-weight:700' : '') + '">' + esc(D.nm(m.p2, m.src2)) + '</td><td class="hide-sm">' + st + '</td>' +
-          (admin ? '<td class="row" style="gap:4px;flex-wrap:nowrap">' + ((m.status === 'ready' || m.status === 'live') ? tableSelect(D, m) : '') + '<a class="btn sm" href="#/s/' + m.id + '/d">Score</a></td>' : '') + '</tr>';
+          (admin ? '<td>' + (m.p1 && m.p2 && m.p1 !== 'BYE' && m.p2 !== 'BYE' ? '<button class="btn sm" data-mp="' + m.id + '">Manage</button>' : '') + '</td>' : '') + '</tr>';
       }).join('') + '</tbody></table></div></div>';
   }
 
@@ -336,6 +368,46 @@
     var opts = D.cfg.tables.filter(function (tb) { return !used[tb] || tb === m.table; });
     return '<select data-assign="' + m.id + '" style="width:auto;padding:4px" title="Assign table"><option value="">' + (m.status === 'live' && m.table ? 'Table ' + esc(m.table) : 'Table…') + '</option>' +
       opts.filter(function (tb) { return tb !== m.table; }).map(function (tb) { return '<option value="' + esc(tb) + '">Table ' + esc(tb) + '</option>'; }).join('') + '</select>';
+  }
+
+  /* director: set the final score directly (fixes, forfeits) */
+  function overrideForm(D, m, done) {
+    var cfg = E.cfgFor(D.cfg, m), rr = m.stage === 'RR', ov = m.override && m.override.on ? m.override : null, cur = E.computeMatch(m, cfg);
+    var team = cfg.teamMode === 'teams', ptsRace = !rr && cfg.raceType === 'points' && cfg.gameType === '8';
+    var scoreLbl = rr ? (cfg.gameType !== '8' ? 'Score (games won)' : 'Points') : team ? 'Score' : ptsRace ? 'Points' : 'Racks won';
+    var showWins = rr && cfg.gameType === '8' || ptsRace || team;
+    var v = function (k, d) { return ov ? ov[k] : d; };
+    var col = function (side, name) {
+      return '<div><div class="who" style="text-align:left;margin-bottom:6px">' + esc(name) + '</div>' +
+        '<label class="f">' + scoreLbl + '<input name="s' + side + '" inputmode="numeric" value="' + esc(v('s' + side, side === 1 ? cur.s1 : cur.s2)) + '"></label>' +
+        (showWins ? '<label class="f">Games won<input name="w' + side + '" inputmode="numeric" value="' + esc(v('w' + side, side === 1 ? cur.w1 : cur.w2)) + '"></label>' : '') +
+        '<label class="f">EROs<input name="e' + side + '" inputmode="numeric" value="' + esc(v('e' + side, side === 1 ? cur.e1 : cur.e2)) + '"></label></div>';
+    };
+    var n1 = D.nm(m.p1), n2 = D.nm(m.p2);
+    modal('<h2>Override score</h2><p class="muted" style="margin-top:-6px">' + esc(m.label) + (D.num[m.id] ? ' · M' + D.num[m.id] : '') + ' · ' + esc(raceLabel(cfg, m)) + '</p>' +
+      '<p class="hint">Type the final score. It replaces whatever was entered on the phone, and the bracket / standings update straight away.</p>' +
+      '<form id="ovf"><div class="gcols">' + col(1, n1) + col(2, n2) + '</div>' +
+      '<label class="f">Winner<select name="winner"><option value="0">Higher score wins' + (rr ? ' (equal = draw)' : '') + '</option><option value="1"' + (ov && ov.winner === 1 ? ' selected' : '') + '>' + esc(n1) + '</option><option value="2"' + (ov && ov.winner === 2 ? ' selected' : '') + '>' + esc(n2) + '</option></select></label>' +
+      '<label class="f">Reason (optional)<input name="note" value="' + esc(ov ? ov.note : '') + '" placeholder="e.g. forfeit, scoring mistake"></label>' +
+      (!rr ? '<div class="row" style="margin-bottom:10px"><small class="muted">Quick forfeit:</small><button type="button" class="btn sm" data-ff="1">' + esc(n1.split(' ')[0]) + ' wins</button><button type="button" class="btn sm" data-ff="2">' + esc(n2.split(' ')[0]) + ' wins</button></div>' : '') +
+      '<div class="row"><button class="btn primary">Save score</button>' + (ov ? '<button type="button" class="btn danger" id="ovClear">Remove override</button>' : '') + '<button type="button" class="btn ghost" data-close>Cancel</button></div></form>', function (c) {
+        var f = $('#ovf', c);
+        $$('[data-ff]', c).forEach(function (b) { b.onclick = function () {
+          var w = Number(b.getAttribute('data-ff')), race = Number(m.race) || 1;
+          f.s1.value = w === 1 ? race : 0; f.s2.value = w === 2 ? race : 0; f.winner.value = String(w); f.note.value = 'forfeit';
+          if (f.w1) { f.w1.value = 0; f.w2.value = 0; } f.e1.value = 0; f.e2.value = 0;
+        }; });
+        f.onsubmit = function (e) {
+          e.preventDefault();
+          var args = { id: m.id, s1: f.s1.value, s2: f.s2.value, e1: f.e1.value, e2: f.e2.value, winner: f.winner.value, note: f.note.value };
+          if (f.w1) { args.w1 = f.w1.value; args.w2 = f.w2.value; } else { args.w1 = rr ? f.s1.value : f.s1.value; args.w2 = f.s2.value; }
+          busy(f.querySelector('.primary'), api('overrideMatch', args)).then(function () { closeModal(); toast('Score saved'); if (done) done(); });
+        };
+        var cl = $('#ovClear', c); if (cl) cl.onclick = function () {
+          if (!confirm('Remove the override and go back to the scores entered on the phone?')) return;
+          busy(cl, api('overrideMatch', { id: m.id, clear: true })).then(function () { closeModal(); toast('Override removed'); if (done) done(); });
+        };
+      });
   }
 
   function playersView(D) {
@@ -434,7 +506,7 @@
     function back() { return isDir ? '#/admin/t/' + tid + '/tables' : '#/p/' + key; }
 
     function draw() {
-      var D = st.D, m = st.m, cfg = D.cfg, t = D.T.t;
+      var D = st.D, m = st.m, cfg = E.cfgFor(D.cfg, st.m), t = D.T.t;
       var c = E.computeMatch({ stage: m.stage, race: m.race, games: st.games, lineup: m.lineup }, cfg);
       var n1 = D.nm(m.p1), n2 = D.nm(m.p2);
       var notCalled = !isDir && m.status === 'ready';
@@ -454,6 +526,8 @@
       else if (cfg.teamMode === 'teams') body = teamEditor(D, m, c, n1, n2);
       else if (m.stage === 'RR') body = rrEditor(D, m, n1, n2);
       else body = koEditor(D, m, c, n1, n2);
+      if (c.override) body = '<div class="card" style="text-align:center;border-color:#5b4a22"><span class="pill gold">Score set by a director</span>' +
+        (m.override.note ? '<div class="muted" style="margin-top:6px">' + esc(m.override.note) + '</div>' : '') + '</div>';
       var winTxt = c.winnerSide ? esc(c.winnerSide === 1 ? n1 : n2) + ' wins ' + (c.winnerSide === 1 ? c.s1 + '–' + c.s2 : c.s2 + '–' + c.s1) : 'Match drawn ' + c.s1 + '–' + c.s2;
       if (done && !locked && !confirmed && !st.dirty && !st.saving && E.truthy(m.pending)) body = '<div class="banner"><div class="muted">Check the score</div><b>' + winTxt + '</b>' +
         '<div class="muted" style="margin-top:4px">If it\'s right, confirm it. Once confirmed it can\'t be changed (only a director can).</div>' +
@@ -471,7 +545,8 @@
 
     /* ---- knockout: rack by rack ---- */
     function koEditor(D, m, c, n1, n2) {
-      var cfg = D.cfg, pts = cfg.raceType === 'points' && cfg.gameType !== '9';
+      var cfg = E.cfgFor(D.cfg, m), pts = cfg.raceType === 'points' && cfg.gameType === '8';
+      if (!pts) return rackGrid(D, m, c, n1, n2);
       var html = '';
       if (st.pending) {
         var loser = st.pending.w === 1 ? n2 : n1;
@@ -491,6 +566,33 @@
           return '<span class="rk ' + (g.e ? 'e' : '') + '">' + (i + 1) + '. ' + esc(who.split(' ')[0]) + (g.e ? ' ERO' : '') + (pts ? ' (' + 10 + '–' + (g.n || 0) + ')' : '') + '</span>';
         }).join('') : '<span class="dim">No racks yet — tap the rack winner after each rack.</span>') + '</div></div>';
       return html;
+    }
+
+    /* ---- race scoresheet: one row of boxes per player (race to 5 = 9 boxes) ---- */
+    function rackGrid(D, m, c, n1, n2) {
+      var race = Number(m.race) || 1, cols = Math.max(1, race * 2 - 1), g = st.games, next = g.length;
+      var ro = st.readOnly || (c.override);
+      var row = function (side, name) {
+        var won = 0;
+        var cells = '';
+        for (var k = 0; k < cols; k++) {
+          var r = g[k], cls = 'gx', inner = '';
+          if (r) {
+            if (r.w === side) { won++; cls += ' win' + (r.e ? ' ero' : ''); inner = r.e ? 'E' : won; }
+            else cls += ' lose';
+          } else if (k === next && !c.complete) cls += ' next';
+          else cls += ' off';
+          var tappable = !ro && (r || (k === next && !c.complete));
+          cells += '<button class="' + cls + '"' + (tappable ? ' data-gx="' + side + '|' + k + '"' : ' disabled') + '>' + inner + '</button>';
+        }
+        return '<div class="gx-name"><b>' + esc(name) + '</b><span>' + (side === 1 ? c.s1 : c.s2) + ' / ' + race + '</span></div>' +
+          '<div class="gx-row" style="grid-template-columns:repeat(' + cols + ',1fr)">' + cells + '</div>';
+      };
+      var head = '<div class="gx-row gx-head" style="grid-template-columns:repeat(' + cols + ',1fr)">';
+      for (var k = 0; k < cols; k++) head += '<span>' + (k + 1) + '</span>';
+      head += '</div>';
+      return '<div class="card gx-card">' + head + row(1, n1) + row(2, n2) +
+        (ro ? '' : '<p class="hint" style="margin:10px 0 0;text-align:center">Rack winner taps their box in the next column. Tap a red box again to mark it an <b>ERO</b> (E), a third time to clear it. Tap the other player\'s box to swap the winner.</p>') + '</div>';
     }
 
     /* ---- team match card ---- */
@@ -562,7 +664,7 @@
     }
 
     function gameModal(k) {
-      var D = st.D, m = st.m, cfg = D.cfg, L = m.lineup || {}, pr = E.teamPair(cfg, L, k), pts = cfg.teamWin === 'points' && cfg.gameType !== '9';
+      var D = st.D, m = st.m, cfg = D.cfg, L = m.lineup || {}, pr = E.teamPair(cfg, L, k), pts = cfg.teamWin === 'points' && cfg.gameType === '8';
       var A = D.ent[m.p1].members || [], B = D.ent[m.p2].members || [];
       var nmOf = function (list, pid) { var x = list.filter(function (y) { return y.pid === pid; })[0]; return x ? x.name : '—'; };
       var g = JSON.parse(JSON.stringify(st.games[k] || { w: 0, n: null, t1: '', t2: '' }));
@@ -612,7 +714,7 @@
     function rrSide(cfg, g, side, name) {
       var s = g[side], o = g[side === 'a' ? 'b' : 'a'], r = s && s.r;
       var html = '<div><div class="who">' + esc(name) + '</div><div class="opt">';
-      if (cfg.gameType === '9') {
+      if (cfg.gameType !== '8') {
         html += btn('W', 'Won') + btn('E', 'Won · B&R') + btn('L', 'Lost');
       } else {
         html += btn('W', 'Won (10)') + btn('E', 'ERO (13)');
@@ -620,7 +722,7 @@
         html += btn('L', 'Lost');
       }
       html += '</div>';
-      if (cfg.gameType !== '9' && r === 'L') {
+      if (cfg.gameType === '8' && r === 'L') {
         html += '<small class="muted">Balls made</small><div class="chips" style="margin-top:4px">' + [0, 1, 2, 3, 4, 5, 6, 7].map(function (n) {
           return '<button class="chip' + (s.n === n ? ' on' : '') + '" style="min-width:34px;padding:7px 0;font-size:14px" data-gb="' + side + '" data-n="' + n + '">' + n + '</button>'; }).join('') + '</div>';
       }
@@ -629,12 +731,12 @@
     }
     function rrOk(cfg, g) {
       if (!g || !g.a || !g.b) return false;
-      if (cfg.gameType !== '9' && ((g.a.r === 'L' && g.a.n == null) || (g.b.r === 'L' && g.b.n == null))) return false;
+      if (cfg.gameType === '8' && ((g.a.r === 'L' && g.a.n == null) || (g.b.r === 'L' && g.b.n == null))) return false;
       return !E.validRRGame(cfg.gameType, g);
     }
 
     function bind(D, m, c) {
-      var cfg = D.cfg;
+      var cfg = E.cfgFor(D.cfg, m);
       var ero = $('#ero'); if (ero) ero.onchange = function () { st.ero = ero.checked; };
       var cf = $('[data-act=confirm]'); if (cf) cf.onclick = function () {
         st.saving = true;
@@ -642,10 +744,25 @@
           st.saving = false; st.m = r.match; st.games = JSON.parse(JSON.stringify(r.match.games || [])); toast('Result confirmed'); draw();
         }, function () { st.saving = false; load(); });
       };
+      $$('[data-gx]').forEach(function (b) {
+        b.onclick = function () {
+          var p = b.getAttribute('data-gx').split('|'), side = Number(p[0]), k = Number(p[1]);
+          var games = st.games.map(function (x) { return { w: x.w, e: x.e || 0, n: x.n || 0 }; });
+          var r = games[k];
+          if (!r) { if (k !== games.length) return; games.push({ w: side, e: 0, n: 0 }); }
+          else if (r.w !== side) { r.w = side; r.e = 0; }                       // swap winner of this rack
+          else if (!r.e) { r.e = 1; }                                            // second tap = ERO
+          else if (k === games.length - 1) { games.pop(); }                      // third tap on last rack = clear
+          else { r.e = 0; }                                                      // earlier rack: back to plain win
+          var chk = E.computeMatch({ stage: m.stage, race: m.race, games: games }, cfg);
+          if (chk.error) return toast('That would give someone the win before the last rack — undo later racks first', true);
+          st.games = games; st.dirty = true; draw(); save(games);
+        };
+      });
       $$('[data-rack]').forEach(function (b) {
         b.onclick = function () {
           var w = Number(b.getAttribute('data-rack'));
-          if (cfg.raceType === 'points' && cfg.gameType !== '9') { st.pending = { w: w, e: st.ero ? 1 : 0 }; draw(); return; }
+          if (cfg.raceType === 'points' && cfg.gameType === '8') { st.pending = { w: w, e: st.ero ? 1 : 0 }; draw(); return; }
           var g = st.games.concat([{ w: w, e: st.ero ? 1 : 0, n: 0 }]); st.ero = false; st.games = g; st.dirty = true; draw(); save(g);
         };
       });
@@ -688,9 +805,9 @@
         b.onclick = function () {
           var gi = Number(b.closest('[data-g]').getAttribute('data-g')), side = b.getAttribute('data-gr'), r = b.getAttribute('data-r'), other = side === 'a' ? 'b' : 'a';
           var g = st.games[gi] ? JSON.parse(JSON.stringify(st.games[gi])) : { a: null, b: null };
-          g[side] = { r: r, n: r === 'L' ? (g[side] && g[side].n != null && g[side].r === 'L' ? g[side].n : (cfg.gameType === '9' ? 0 : null)) : 0 };
-          if (r === 'W' || r === 'E') { if (!g[other] || g[other].r === 'W' || g[other].r === 'E' || (g[other].r === 'R' && r !== 'E')) g[other] = { r: 'L', n: cfg.gameType === '9' ? 0 : null }; }
-          if (r === 'L' && cfg.gameType === '9' && (!g[other] || g[other].r === 'L')) g[other] = { r: 'W', n: 0 };
+          g[side] = { r: r, n: r === 'L' ? (g[side] && g[side].n != null && g[side].r === 'L' ? g[side].n : (cfg.gameType !== '8' ? 0 : null)) : 0 };
+          if (r === 'W' || r === 'E') { if (!g[other] || g[other].r === 'W' || g[other].r === 'E' || (g[other].r === 'R' && r !== 'E')) g[other] = { r: 'L', n: cfg.gameType !== '8' ? 0 : null }; }
+          if (r === 'L' && cfg.gameType !== '8' && (!g[other] || g[other].r === 'L')) g[other] = { r: 'W', n: 0 };
           if (r !== 'E' && g[other] && g[other].r === 'R') g[other] = { r: 'L', n: null };
           rrSet(gi, g);
         };
@@ -726,7 +843,7 @@
   function buildStats(h) {
     var tmap = {}, emap = {}, P = {};
     h.tournaments.forEach(function (t) { tmap[t.id] = t; });
-    h.players.forEach(function (p) { P[p.id] = { id: p.id, name: p.name, events: 0, titles: 0, cashes: 0, earnings: 0, best: 0, rank12: 0, mw: 0, ml: 0, gw: 0, gl: 0, eros: 0, games: 0, rrPts: 0, rrM: 0, by: { '8': { mw: 0, ml: 0 }, '9': { mw: 0, ml: 0 } }, h2h: {}, recent: [] }; });
+    h.players.forEach(function (p) { P[p.id] = { id: p.id, name: p.name, events: 0, titles: 0, cashes: 0, earnings: 0, best: 0, rank12: 0, mw: 0, ml: 0, gw: 0, gl: 0, eros: 0, games: 0, rrPts: 0, rrM: 0, by: { '8': { mw: 0, ml: 0 }, '9': { mw: 0, ml: 0 }, '10': { mw: 0, ml: 0 } }, h2h: {}, recent: [] }; });
     var yearAgo = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10);
     function mem(e) { return e.members && e.members.length ? e.members : [{ pid: e.pid }]; }
     h.entries.forEach(function (e) {
@@ -770,15 +887,15 @@
           mem(e1).forEach(function (x) { mem(e2).forEach(function (y, j) {
             var a = P[x.pid], b = P[y.pid]; if (!a || !b) return;
             // count each player's own match once (pair up with first opponent only), h2h vs every opponent
-            if (j === 0) credit(a, { gw: 0, gl: 0, eros: 0, games: 0, rrPts: 0, rrM: 0, mw: 0, ml: 0, by: { '8': { mw: 0, ml: 0 }, '9': { mw: 0, ml: 0 } }, h2h: {} }, c2, m.stage === 'RR', cfg.gameType, m.winner === m.p1, m.winner === m.p2, false);
+            if (j === 0) credit(a, { gw: 0, gl: 0, eros: 0, games: 0, rrPts: 0, rrM: 0, mw: 0, ml: 0, by: { '8': { mw: 0, ml: 0 }, '9': { mw: 0, ml: 0 }, '10': { mw: 0, ml: 0 } }, h2h: {} }, c2, m.stage === 'RR', cfg.gameType, m.winner === m.p1, m.winner === m.p2, false);
           }); });
           mem(e2).forEach(function (y) { var b = P[y.pid]; if (!b) return;
-            credit(b, { gw: 0, gl: 0, eros: 0, games: 0, rrPts: 0, rrM: 0, mw: 0, ml: 0, by: { '8': { mw: 0, ml: 0 }, '9': { mw: 0, ml: 0 } }, h2h: {} }, swap(c2), m.stage === 'RR', cfg.gameType, m.winner === m.p2, m.winner === m.p1, false); });
+            credit(b, { gw: 0, gl: 0, eros: 0, games: 0, rrPts: 0, rrM: 0, mw: 0, ml: 0, by: { '8': { mw: 0, ml: 0 }, '9': { mw: 0, ml: 0 }, '10': { mw: 0, ml: 0 } }, h2h: {} }, swap(c2), m.stage === 'RR', cfg.gameType, m.winner === m.p2, m.winner === m.p1, false); });
         }
         return;
       }
       var a = P[e1.pid], b = P[e2.pid]; if (!a || !b) return;
-      var c = E.computeMatch(m, cfg), gt = cfg.gameType;
+      var c = E.computeMatch(m, cfg), gt = E.cfgFor(cfg, m).gameType;
       credit(a, b, c, m.stage === 'RR', gt, m.winner === m.p1, m.winner === m.p2, true);
     });
     function swap(c) { return { s1: c.s2, s2: c.s1, w1: c.w2, w2: c.w1, e1: c.e2, e2: c.e1, played: c.played }; }
@@ -820,7 +937,7 @@
         stat(p.rank12, 'Rank pts (12 mo)') + stat(p.events, 'Tournaments') + stat(p.titles, 'Titles') + stat(p.best ? ordinal(p.best) : '–', 'Best finish') +
         stat(p.cashes, 'Cashes') + stat(money(p.earnings), 'Winnings') + stat(p.mw + '–' + p.ml, 'Matches W–L') + stat(pct(p.mw, p.ml), 'Match win %') +
         stat(p.gw + '–' + p.gl, 'Games/racks W–L') + stat(pct(p.gw, p.gl), 'Game win %') + stat(p.eros, 'EROs') + (p.bro ? stat(p.bro, 'BROs') : '') + (p.first ? stat(p.first, '1STs') : '') + stat(p.games ? (100 * p.eros / p.games).toFixed(1) + '%' : '–', 'ERO rate') +
-        stat(p.rrM ? (p.rrPts / p.rrM).toFixed(1) : '–', 'Avg RR pts/match') + stat(pct(p.by['8'].mw, p.by['8'].ml), '8-ball match %') + stat(pct(p.by['9'].mw, p.by['9'].ml), '9-ball match %') + '</div>' +
+        stat(p.rrM ? (p.rrPts / p.rrM).toFixed(1) : '–', 'Avg RR pts/match') + stat(pct(p.by['8'].mw, p.by['8'].ml), '8-ball match %') + stat(pct(p.by['9'].mw, p.by['9'].ml), '9-ball match %') + (p.by['10'].mw + p.by['10'].ml ? stat(pct(p.by['10'].mw, p.by['10'].ml), '10-ball match %') : '') + '</div>' +
         '<div class="grid g2" style="margin-top:14px"><div class="card flush"><h3 style="padding:12px 14px 0">Recent tournaments</h3><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Event</th><th class="num">Place</th><th class="num">Prize</th></tr></thead><tbody>' +
         p.recent.slice(0, 25).map(function (r) { return '<tr><td>' + esc(r.t.date) + '</td><td><a href="#/t/' + r.t.id + '/players">' + esc(r.t.name) + '</a>' + (r.team ? '<br><small class="muted">with ' + esc(r.team) + '</small>' : '') + (r.wc ? ' <span class="pill wc">WC</span>' : '') + '</td><td class="num">' + (r.place ? ordinal(r.place) : '') + '</td><td class="num">' + (r.payout ? money(r.payout) : '') + '</td></tr>'; }).join('') +
         '</tbody></table></div></div><div class="card flush"><h3 style="padding:12px 14px 0">Head to head</h3><div class="tbl-wrap"><table><thead><tr><th>Opponent</th><th class="num">W</th><th class="num">L</th></tr></thead><tbody>' +
@@ -886,7 +1003,7 @@
         '<a class="btn primary" href="#/admin/new">+ New tournament</a></div></div><div style="height:12px"></div>' +
         (list.length ? '<div class="card flush"><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Name</th><th>Format</th><th class="num">Players</th><th>Status</th><th></th></tr></thead><tbody>' +
           list.map(function (t) {
-            return '<tr><td>' + esc(t.date) + '</td><td><a href="#/admin/t/' + t.id + '"><b>' + esc(t.name) + '</b></a></td><td><small>' + t.config.gameType + '-ball · ' + formatName(t.config) + '</small></td><td class="num">' + t.players + '</td>' +
+            return '<tr><td>' + esc(t.date) + '</td><td><a href="#/admin/t/' + t.id + '"><b>' + esc(t.name) + '</b></a></td><td><small>' + E.gameLabel(t.config) + ' · ' + formatName(t.config) + '</small></td><td class="num">' + t.players + '</td>' +
               '<td><span class="pill ' + (t.status === 'complete' ? 'done' : (t.status === 'registration' || t.status === 'drawn') ? '' : 'live') + '">' + esc(t.statusLabel) + '</span></td><td><a class="btn sm" href="#/admin/t/' + t.id + '">Run</a> <a class="btn sm ghost" href="#/t/' + t.id + '" target="_blank">Public</a></td></tr>';
           }).join('') + '</tbody></table></div></div>' : '<div class="card empty">No tournaments yet. Start by adding players, then create your first tournament.</div>');
       $('#tplPick').onchange = function () { if (this.value) location.hash = '#/admin/new/' + this.value; };
@@ -911,7 +1028,8 @@
         (!T ? '<label class="f">Start from template' + '<select id="tpl"><option value="">— none —</option>' + tps.map(function (x) { return '<option value="' + x.id + '"' + (tpl && tpl.id === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select></label>' : '') +
         '<fieldset><legend>Event</legend><div class="fgrid"><label class="f" style="grid-column:span 2">Name<input name="name" required value="' + esc(T ? T.t.name : (tpl ? tpl.name : '')) + '" placeholder="Saturday 8-Ball Crazy 8"></label>' +
         '<label class="f">Date<input name="date" type="date" value="' + esc(T ? T.t.date : nextSat) + '"></label>' +
-        '<label class="f">Game' + sel('gameType', [['8', '8 ball'], ['9', '9 ball']], c.gameType) + '</label>' +
+        '<label class="f"><span id="gameLbl">Game</span>' + sel('gameType', [['8', '8 ball'], ['9', '9 ball'], ['10', '10 ball']], c.gameType) + '</label>' +
+        '<label class="f" data-show="de">B-side game' + sel('gameTypeB', [['', 'Same as A side'], ['8', '8 ball'], ['9', '9 ball'], ['10', '10 ball']], c.gameTypeB) + '</label>' +
         '<label class="f">Format' + sel('format', [['RR', 'Round robin → knockout'], ['SE', 'Single knockout'], ['DE', 'Double knockout']], c.format) + '</label>' +
         '<label class="f" data-show="rr">Finals bracket' + sel('finals', [['DE', 'Double knockout'], ['SE', 'Single knockout']], c.finals) + '</label>' +
         '<label class="f" data-show="ko">Seeding' + sel('seeding', [['random', 'Random draw'], ['ranking', 'By ranking points'], ['manual', 'Manual (I\'ll set seeds)']], c.seeding) + '</label></div>' +
@@ -940,7 +1058,15 @@
         '<label class="f" data-show="de">B-side final race (blank = same as B)' + num('raceBFinal', c.raceBFinal) + '</label></div>' +
         '<label class="chk" data-show="de"><input type="checkbox" name="gfReset" ' + (c.gfReset ? 'checked' : '') + '> Grand final reset — B-side champion must beat the A-side champion twice</label>' +
         '<p class="hint" id="raceHint"></p></fieldset>' +
-        '<fieldset><legend>Tables & calling</legend><label class="f">Tables (a number, or names separated by commas)<input name="tables" value="' + esc(c.tables.join(', ')) + '"></label>' +
+        (function () {
+          var plain = c.tables.every(function (x, i) { return x === String(i + 1); });
+          return '<fieldset><legend>Tables & calling</legend><input type="hidden" name="tables" value="' + esc(plain ? String(c.tables.length) : c.tables.join(', ')) + '">' +
+            '<div class="row" style="margin-bottom:8px"><span class="muted" style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.05em">Tables</span>' +
+            '<button type="button" class="btn sm" id="tMinus">−</button><b id="tCount" style="min-width:28px;text-align:center;font-size:18px">' + c.tables.length + '</b><button type="button" class="btn sm" id="tPlus">+</button>' +
+            '<label class="chk" style="margin:0 0 0 10px"><input type="checkbox" id="tCustom"' + (plain ? '' : ' checked') + '> Custom names</label></div>' +
+            '<div id="tChips" class="row" style="gap:5px;margin-bottom:8px"></div>' +
+            '<label class="f" id="tNamesWrap"' + (plain ? ' hidden' : '') + '>Table names, in order (comma separated)<input id="tNames" value="' + esc(c.tables.join(', ')) + '" placeholder="Diamond 1, Diamond 2, Gold Crown"></label>';
+        })() +
         '<label class="chk"><input type="checkbox" name="autoCall" ' + (c.autoCall ? 'checked' : '') + '> Automatically call the next match when a table frees up</label>' +
         '<label class="chk"><input type="checkbox" name="notifyOnCall" ' + (c.notifyOnCall ? 'checked' : '') + '> Message both players (email / text) when their match is called</label></fieldset>' +
         '<fieldset><legend>Money</legend><div class="fgrid"><label class="f">Entry fee ($)' + num('entryFee', c.entryFee, 'min="0" step="any"') + '</label>' +
@@ -950,12 +1076,12 @@
         '<label class="f">Payout % by place (1st, 2nd, 3rd…)<input name="payoutPct" value="' + esc(c.payoutPct.join(', ')) + '" placeholder="50, 30, 20"></label></fieldset>' +
         '<div class="row"><button class="btn primary">' + (T ? 'Save changes' : 'Create tournament') + '</button><label class="chk"><input type="checkbox" id="asTpl"> Also save as template</label><input id="tplName" placeholder="Template name" style="max-width:240px" hidden></div></form>';
       var f = $('#tf');
-      if (started) ['gameType', 'format', 'finals', 'raceType', 'teamMode'].forEach(function (n) { f[n].disabled = true; });
+      if (started) ['gameType', 'gameTypeB', 'format', 'finals', 'raceType', 'teamMode'].forEach(function (n) { f[n].disabled = true; });
       function readCfg() {
         var tables = f.tables.value.trim(), tl;
         if (/^\d+$/.test(tables)) { tl = []; for (var i = 1; i <= Number(tables); i++) tl.push(String(i)); } else tl = tables.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
         return {
-          gameType: f.gameType.value, format: f.format.value, finals: f.finals.value, seeding: f.seeding.value, notes: f.notes.value,
+          gameType: f.gameType.value, gameTypeB: f.gameTypeB.value, format: f.format.value, finals: f.finals.value, seeding: f.seeding.value, notes: f.notes.value,
           teamMode: f.teamMode.value, teamSize: f.teamSize.value, playersPerSide: f.teamFmt.value.split('-')[0], teamRounds: f.teamFmt.value.split('-')[1], teamWin: f.teamWin.value, raceRR: f.raceRR.value, feePer: f.feePer.value, teamStats: f.teamStats.value, jackJill: f.jackJill.checked,
           rrGames: f.rrGames.value, groupSize: f.groupSize.value, groups: f.groups.value, advance: f.advance.value, wildcards: f.wildcards.value,
           raceType: f.raceType.value, raceA: f.raceA.value, raceB: f.raceB.value, raceFinal: f.raceFinal.value, raceBFinal: f.raceBFinal.value, gfReset: f.gfReset.checked,
@@ -973,12 +1099,32 @@
         });
         $('#finalLbl').firstChild.nodeValue = de ? 'Grand final race' : 'Final race';
         var unit = x.gameType === '8' && x.raceType === 'points' ? 'points' : 'games';
-        $('#raceHint').textContent = x.gameType === '9' ? '9 ball is scored on games won only.' : (x.raceType === 'points' ? 'Points race: rack winner scores 10 (an ERO is also 10 here), loser scores the balls they made. First to the target wins.' : 'Race to the number of racks won. EROs are still tracked.');
+        $('#gameLbl').textContent = de ? 'Game (A side)' : 'Game';
+        $('#raceHint').textContent = x.gameType !== '8' ? x.gameType + ' ball is scored on racks won only.' + (x.gameTypeB === '8' ? ' (8 ball B side also uses racks won.)' : '') : (x.raceType === 'points' ? 'Points race: rack winner scores 10 (an ERO is also 10 here), loser scores the balls they made. First to the target wins.' : 'Race to the number of racks won. EROs are still tracked.');
         if (rr) {
           var dc = E.defaults(x), lines = [9, 18, 27, 36].map(function (n) { var p = E.rrPlan(dc, n); return n + ' players → ' + p.groups + ' group' + (p.groups > 1 ? 's' : '') + ', top ' + p.advance + ' + ' + p.wildcards + ' WC = ' + p.bracketPlayers + (p.byes ? ' (' + p.byes + ' byes)' : ''); });
           $('#planHint').textContent = 'With these settings: ' + lines.join(' · ');
         }
       }
+      // tables stepper
+      function tablesFromUI() {
+        var custom = $('#tCustom').checked, n = Number($('#tCount').textContent) || 1;
+        var names = custom ? $('#tNames').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean) : [];
+        if (custom && names.length) { $('#tCount').textContent = names.length; f.tables.value = names.join(', '); }
+        else f.tables.value = String(n);
+        var list = custom && names.length ? names : Array.apply(null, Array(n)).map(function (_, i) { return String(i + 1); });
+        $('#tChips').innerHTML = list.map(function (x) { return '<span class="chip" style="min-width:34px;padding:5px 8px;font-size:13px;cursor:default">' + esc(x) + '</span>'; }).join('');
+      }
+      $('#tMinus').onclick = function () { var n = Math.max(1, (Number($('#tCount').textContent) || 1) - 1); $('#tCount').textContent = n; syncNames(n); tablesFromUI(); };
+      $('#tPlus').onclick = function () { var n = Math.min(60, (Number($('#tCount').textContent) || 0) + 1); $('#tCount').textContent = n; syncNames(n); tablesFromUI(); };
+      function syncNames(n) {
+        if (!$('#tCustom').checked) return;
+        var names = $('#tNames').value.split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        while (names.length < n) names.push(String(names.length + 1)); names = names.slice(0, n); $('#tNames').value = names.join(', ');
+      }
+      $('#tCustom').onchange = function () { $('#tNamesWrap').hidden = !this.checked; if (this.checked) syncNames(Number($('#tCount').textContent) || 1); tablesFromUI(); };
+      $('#tNames').oninput = tablesFromUI;
+      tablesFromUI();
       f.oninput = refresh; f.onchange = refresh; refresh();
       var tsel = $('#tpl'); if (tsel) tsel.onchange = function () { location.hash = '#/admin/new' + (tsel.value ? '/' + tsel.value : ''); };
       $('#asTpl').onchange = function () { $('#tplName').hidden = !this.checked; if (this.checked && !$('#tplName').value) $('#tplName').value = f.name.value; };
@@ -1007,24 +1153,25 @@
 
     function draw() {
       var t = D.T.t, cfg = D.cfg, st = t.status;
-      var tabs = [['players', 'Players (' + D.T.entries.length + ')'], D.T.matches.length && st !== 'complete' ? ['plan', 'Plan & times'] : null, ['tables', 'Tables'], cfg.format === 'RR' ? ['standings', 'Standings'] : null, ['bracket', 'Bracket'], ['matches', 'Matches'], ['money', 'Money']].filter(Boolean);
+      if (tab === 'plan') tab = 'tables';
+      var tabs = [['players', 'Entries (' + D.T.entries.length + ')'], ['tables', 'Tables'], cfg.format === 'RR' ? ['standings', 'Standings'] : null, ['bracket', 'Bracket'], ['matches', 'Matches'], ['money', 'Money']].filter(Boolean);
       var openRR = D.rr.filter(function (m) { return m.status !== 'done'; }).length;
       var steps = [];
       if (cfg.format === 'RR') {
-        steps.push([D.T.entries.length >= 3, 'Add players & mark paid', '']);
+        steps.push([D.T.entries.length >= 3, 'Add entries & mark paid', '']);
         steps.push([D.T.entries.some(function (e) { return e.grp; }), 'Draw groups', st === 'registration' ? '<button class="btn sm" data-a="draw">' + (D.T.entries.some(function (e) { return e.grp; }) ? 'Redraw' : 'Draw groups') + '</button>' : '']);
         steps.push([st !== 'registration', 'Create the match schedule', st === 'registration' ? '<button class="btn sm primary" data-a="startRR">Create schedule</button>' : st === 'drawn' ? '<button class="btn sm ghost" data-a="undoDraw">Undo</button>' : '']);
-        steps.push([st !== 'registration' && st !== 'drawn', 'Plan tables & times (optional), then start play', st === 'drawn' ? '<a class="btn sm" href="#/admin/t/' + id + '/plan">Plan</a><button class="btn sm primary" data-a="startPlay">Start play</button>' : '']);
+        steps.push([st !== 'registration' && st !== 'drawn', 'Plan tables & times on the Tables tab (optional), then start play', st === 'drawn' ? '<a class="btn sm" href="#/admin/t/' + id + '/tables">Plan tables</a><button class="btn sm primary" data-a="startPlay">Start play</button>' : '']);
         steps.push([st === 'finals' || st === 'complete', 'Generate finals' + (st === 'roundrobin' ? ' (' + openRR + ' RR matches left)' : ''), st === 'roundrobin' ? '<button class="btn sm ' + (openRR ? '' : 'primary') + '" data-a="finals">Generate finals</button>' : st === 'finals' ? '<button class="btn sm ghost" data-a="undoFinals">Undo</button>' : '']);
       } else {
-        steps.push([D.T.entries.length >= 2, 'Add players & mark paid', '']);
+        steps.push([D.T.entries.length >= 2, 'Add entries & mark paid', '']);
         steps.push([st !== 'registration', 'Draw the bracket (' + ({ random: 'random draw', ranking: 'by ranking', manual: 'manual seeds' })[cfg.seeding] + ')', st === 'registration' ? '<button class="btn sm primary" data-a="startBracket">Draw bracket</button>' : st === 'drawn' ? '<button class="btn sm ghost" data-a="undoDraw">Undo</button>' : '']);
-        steps.push([st !== 'registration' && st !== 'drawn', 'Plan tables & times (optional), then start play', st === 'drawn' ? '<a class="btn sm" href="#/admin/t/' + id + '/plan">Plan</a><button class="btn sm primary" data-a="startPlay">Start play</button>' : '']);
+        steps.push([st !== 'registration' && st !== 'drawn', 'Plan tables & times on the Tables tab (optional), then start play', st === 'drawn' ? '<a class="btn sm" href="#/admin/t/' + id + '/tables">Plan tables</a><button class="btn sm primary" data-a="startPlay">Start play</button>' : '']);
       }
       steps.push([st === 'complete', 'Finish & pay out', st === 'complete' ? '<button class="btn sm ghost" data-a="reopen">Reopen</button>' : (st === 'finals' || st === 'bracket') ? '<button class="btn sm ' + (t.champion ? 'primary' : '') + '" data-a="finalize">Finish tournament</button>' : '']);
       app.innerHTML = adminNav('') +
-        '<div class="row between"><div><h1 style="margin:0">' + esc(t.name) + '</h1><div class="kv"><span>' + esc(fmtDate(t.date)) + '</span><span><b>' + cfg.gameType + '-ball</b></span><span>' + formatName(cfg) + '</span>' + raceSummary(cfg) + '</div></div>' +
-        '<div class="row"><a class="btn sm" href="#/admin/edit/' + id + '">Settings</a><a class="btn sm" target="_blank" href="#/t/' + id + '">Public page ↗</a><button class="btn sm ghost" data-a="qr">QR code</button></div></div>' +
+        '<div class="row between"><div><h1 style="margin:0">' + esc(t.name) + '</h1><div class="kv"><span>' + esc(fmtDate(t.date)) + '</span><span><b>' + E.gameLabel(cfg) + '</b></span><span>' + formatName(cfg) + '</span>' + raceSummary(cfg) + '</div></div>' +
+        '<div class="row"><a class="btn sm" href="#/admin/edit/' + id + '">Settings</a><button class="btn sm" data-a="poster">' + (cfg.poster ? '🖼 Poster' : '+ Poster') + '</button><a class="btn sm" target="_blank" href="#/t/' + id + '">Public page ↗</a><button class="btn sm ghost" data-a="qr">QR code</button></div></div>' +
         '<div class="card" style="margin-top:12px">' + steps.map(function (s, i) { return '<div class="step ' + (s[0] ? 'done' : '') + '"><span class="n">' + (s[0] ? '✓' : i + 1) + '</span><div class="grow">' + s[1] + '</div>' + s[2] + '</div>'; }).join('') +
         (t.champion ? '<div class="banner"><small>CHAMPION</small><br><b>🏆 ' + esc(D.names[t.champion]) + '</b></div>' : '') + '</div>' +
         '<div class="tabs">' + tabs.map(function (x) { return '<a href="#/admin/t/' + id + '/' + x[0] + '" class="' + (x[0] === tab ? 'on' : '') + '">' + x[1] + '</a>'; }).join('') + '</div><div id="cbody"></div>';
@@ -1035,7 +1182,7 @@
       else if (tab === 'bracket') body.innerHTML = bracketView(D, true);
       else if (tab === 'matches') body.innerHTML = matchesTab();
       else if (tab === 'money') body.innerHTML = moneyTab();
-      else if (tab === 'plan') body.innerHTML = planTab();
+
       bindControl();
     }
 
@@ -1106,89 +1253,123 @@
       return html;
     }
 
-    function planTab() {
-      var cfg = D.cfg, ms = D.T.matches.filter(function (m) { return ['done', 'bye', 'void', 'live'].indexOf(m.status) < 0 && m.p1 !== 'BYE' && m.p2 !== 'BYE' && m.src1 !== 'BYE' && m.src2 !== 'BYE'; });
-      if (!ms.length) return '<div class="card empty">Nothing left to plan.</div>';
-      var html = '';
-      if (D.T.t.status === 'drawn') html += '<div class="card row between"><div><b>Not started yet.</b> <span class="muted">Book matches onto tables and set times, then start. Nobody is messaged until you press Start play.</span></div><button class="btn primary" data-a="startPlay">▶ Start play</button></div>';
-      // table queues
-      html += '<div class="section-title"><h3 style="margin:0">Table queues</h3></div><div class="tables">' + cfg.tables.map(function (tb) {
-        var q = ms.filter(function (m) { return String(m.plan) === String(tb); }).sort(function (a, b) { return (Number(a.planOrder) || 999) - (Number(b.planOrder) || 999) || a.seq - b.seq; });
-        var liveM = D.T.matches.filter(function (m) { return m.status === 'live' && m.table === tb; })[0];
-        return '<div class="tbl' + (q.length ? ' busy' : '') + '"><div class="no">Table ' + esc(tb) + '</div>' + (liveM ? '<div class="muted" style="font-size:12px">Now: ' + esc(D.nm(liveM.p1)) + ' vs ' + esc(D.nm(liveM.p2)) + '</div>' : '') +
-          (q.length ? '<ol style="margin:6px 0 0;padding-left:18px;font-size:13px">' + q.map(function (m) { return '<li>' + (m.time ? '<b style="color:var(--yellow)">' + fmtTime(m.time) + '</b> ' : '') + esc(m.stage === 'RR' ? 'G' + m.grp + ' ' : 'M' + D.num[m.id] + ' ') + esc(D.nm(m.p1, m.src1)) + ' vs ' + esc(D.nm(m.p2, m.src2)) + '</li>'; }).join('') + '</ol>' : '<div class="dim" style="padding:6px 0">Nothing planned' + (cfg.autoCall ? ' — auto-call will use it' : '') + '</div>') + '</div>';
-      }).join('') + '</div>';
-      // rounds
-      var groups = {}, order = [];
-      ms.forEach(function (m) { var k = m.stage + '|' + m.round; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(m); });
-      order.sort(function (a, b) { return groups[a][0].seq - groups[b][0].seq; });
-      html += '<p class="hint" style="margin-top:12px">Pick a table to book a match onto it (it joins the back of that table\'s queue — change the # to reorder). Times are shown to players in the bracket and on their page. When a table frees up, its next booked match goes on first; unbooked matches fill any table.</p>';
-      order.forEach(function (k) {
-        var list = groups[k].sort(function (a, b) { return a.seq - b.seq; }), m0 = list[0];
-        var title = m0.stage === 'RR' ? 'Round robin · Round ' + m0.round : m0.label;
-        html += '<div class="card flush" style="margin-top:10px"><div class="row between" style="padding:10px 14px"><h3 style="margin:0">' + esc(title) + '</h3>' +
-          '<div class="row" style="gap:6px"><small class="muted">Time for whole round</small><input type="time" data-rtime="' + m0.stage + '|' + m0.round + '" style="width:auto;padding:5px"><button class="btn sm" data-rset="' + m0.stage + '|' + m0.round + '">Set</button></div></div>' +
-          '<div class="tbl-wrap"><table><thead><tr><th>Match</th><th>Players</th><th>Time</th><th>Table</th><th>#</th></tr></thead><tbody>' +
-          list.map(function (m) {
-            return '<tr><td><small>' + esc(m.stage === 'RR' ? 'Grp ' + m.grp : 'M' + D.num[m.id]) + '</small></td><td>' + esc(D.nm(m.p1, m.src1)) + ' <span class="dim">vs</span> ' + esc(D.nm(m.p2, m.src2)) + '</td>' +
-              '<td><input type="time" data-ptime="' + m.id + '" value="' + esc(m.time || '') + '" style="width:auto;padding:4px"></td>' +
-              '<td><select data-pplan="' + m.id + '" style="width:auto;padding:4px"><option value="">—</option>' + cfg.tables.map(function (tb) { return '<option value="' + esc(tb) + '"' + (String(m.plan) === String(tb) ? ' selected' : '') + '>' + esc(tb) + '</option>'; }).join('') + '</select></td>' +
-              '<td>' + (m.plan ? '<input data-porder="' + m.id + '" value="' + esc(m.planOrder) + '" style="width:48px;padding:4px" inputmode="numeric">' : '') + '</td></tr>';
-          }).join('') + '</tbody></table></div></div>';
-      });
-      return html;
+    function groupTablesCard() {
+      var cfg = D.cfg; if (cfg.format !== 'RR' || !D.st) return '';
+      var st = D.T.t.status; if (st === 'finals' || st === 'complete') return '';
+      var groups = Object.keys(D.st).sort(), gt = cfg.groupTables || {}, owner = {};
+      Object.keys(gt).forEach(function (g) { (gt[g] || []).forEach(function (tb) { owner[tb] = g; }); });
+      return '<div class="card"><div class="row between"><h3 style="margin:0">Tables per group</h3><div class="row" style="gap:6px"><button class="btn sm" data-a="gtSplit">Split evenly</button><button class="btn sm ghost" data-a="gtClear">Clear</button></div></div>' +
+        '<p class="hint" style="margin:6px 0 10px">Tap a table to give it to a group. Auto-call only puts a group\'s matches on its own tables; unassigned tables are open to any group. Finals can use every table.</p>' +
+        groups.map(function (g) {
+          return '<div class="row" style="margin-bottom:8px;gap:6px"><b style="width:74px">Group ' + g + '</b>' + cfg.tables.map(function (tb) {
+            var mine = owner[tb] === g, other = owner[tb] && !mine;
+            return '<button class="chip' + (mine ? ' on' : '') + '" style="min-width:40px;padding:7px 8px;font-size:14px;' + (other ? 'opacity:.35' : '') + '" data-gt="' + g + '|' + esc(tb) + '" title="' + (other ? 'Table ' + esc(tb) + ' belongs to Group ' + owner[tb] + ' — tap to move it here' : '') + '">' + esc(tb) + '</button>';
+          }).join('') + '</div>';
+        }).join('') + '</div>';
     }
 
+    /* ONE place for tables: book & time matches before play, call / move / queue during play */
     function tablesTab() {
-      var t = D.T.t, cfg = D.cfg;
-      if (t.status === 'registration') return '<div class="card empty">Tables come alive once play starts.</div>';
-      if (t.status === 'drawn') return '<div class="card empty">Play hasn\'t started. Use the <a href="#/admin/t/' + id + '/plan">Plan & times</a> tab to book matches onto tables, then press <b>Start play</b>.</div>';
+      var t = D.T.t, cfg = D.cfg, st = t.status;
+      if (st === 'registration') return groupTablesCard() + '<div class="card empty">Tables come alive after the draw. Then you can book matches onto tables, set times and start play — all from here.</div>';
+      var started = st !== 'drawn' && st !== 'complete';
       var live = D.T.matches.filter(function (m) { return m.status === 'live'; });
-      var ready = D.T.matches.filter(function (m) { return m.status === 'ready'; }).sort(function (a, b) { return a.seq - b.seq; });
+      var waiting = D.T.matches.filter(function (m) { return (m.status === 'ready' || m.status === 'waiting') && m.p1 !== 'BYE' && m.p2 !== 'BYE' && m.src1 !== 'BYE' && m.src2 !== 'BYE'; });
+      var ready = waiting.filter(function (m) { return m.status === 'ready'; });
       var busyP = {}; live.forEach(function (m) { busyP[m.p1] = 1; busyP[m.p2] = 1; });
       var free = cfg.tables.filter(function (tb) { return !live.some(function (m) { return m.table === tb; }); });
-      var html = '<div class="row between" style="margin-bottom:10px"><div class="muted">' + live.length + ' playing · ' + ready.length + ' ready · ' + free.length + ' free table' + (free.length === 1 ? '' : 's') + (cfg.autoCall ? ' · <b>auto-call on</b>' : '') + '</div>' +
-        '<button class="btn primary sm" data-a="fill"' + (free.length && ready.length ? '' : ' disabled') + '>Fill free tables</button></div><div class="tables">';
-      cfg.tables.forEach(function (tb) {
-        var m = live.filter(function (x) { return x.table === tb; })[0];
-        if (m) html += tableCard(D, m, '<div class="row" style="margin-top:8px;gap:6px"><a class="btn sm" href="#/s/' + m.id + '/d">Score</a><button class="btn sm ghost" data-msg="' + m.id + '">Text / email players</button><button class="btn sm ghost" data-off="' + m.id + '">Off table</button></div>' +
-          (free.length ? '<div class="row" style="margin-top:6px;gap:6px"><select data-msel="' + m.id + '" style="width:auto;padding:4px"><option value="">Move to…</option>' + free.map(function (tb) { return '<option value="' + esc(tb) + '">Table ' + esc(tb) + '</option>'; }).join('') + '</select></div>' : ''));
-        else html += '<div class="tbl"><div class="no">Table ' + esc(tb) + '</div><div class="dim" style="padding:8px 0">Open</div>' + (ready.length ? '<button class="btn sm" data-callnext="' + esc(tb) + '">Call next match</button>' : '') + '</div>';
+      var queueOf = function (tb) { return waiting.filter(function (m) { return String(m.plan) === String(tb); }).sort(function (a, b) { return (Number(a.planOrder) || 999) - (Number(b.planOrder) || 999) || a.seq - b.seq; }); };
+      var html = groupTablesCard();
+      if (st === 'drawn') html += '<div class="card row between"><div><b>Not started yet.</b> <span class="muted">Book matches onto tables and set times below — nobody is messaged until you press Start play.</span></div><button class="btn primary" data-a="startPlay">▶ Start play</button></div>';
+      else if (started) html += '<div class="row between" style="margin-bottom:10px"><div class="muted">' + live.length + ' playing · ' + ready.length + ' ready · ' + free.length + ' free table' + (free.length === 1 ? '' : 's') + (cfg.autoCall ? ' · <b>auto-call on</b>' : '') + '</div>' +
+        '<button class="btn primary sm" data-a="fill"' + (free.length && ready.length ? '' : ' disabled') + '>Fill free tables</button></div>';
+      // table cards: what's on now + what's booked next
+      html += '<div class="tables">' + cfg.tables.map(function (tb) {
+        var m = live.filter(function (x) { return x.table === tb; })[0], q = queueOf(tb);
+        var qHtml = q.length ? '<div style="margin-top:8px;font-size:12px"><span class="muted">Next on this table:</span><ol style="margin:2px 0 0;padding-left:18px">' + q.slice(0, 3).map(function (x) {
+          return '<li><button class="link" style="color:var(--text);text-decoration:none" data-mp="' + x.id + '">' + (x.time ? '<b style="color:var(--yellow)">' + fmtTime(x.time) + '</b> ' : '') + esc(D.nm(x.p1, x.src1)) + ' vs ' + esc(D.nm(x.p2, x.src2)) + '</button></li>'; }).join('') + (q.length > 3 ? '<li class="dim">+' + (q.length - 3) + ' more</li>' : '') + '</ol></div>' : '';
+        if (m) return tableCard(D, m, '<div class="row" style="margin-top:8px;gap:6px"><a class="btn sm" href="#/s/' + m.id + '/d">Score</a><button class="btn sm ghost" data-mp="' + m.id + '">Manage</button></div>' + qHtml);
+        return '<div class="tbl"><div class="no">Table ' + esc(tb) + '</div><div class="dim" style="padding:6px 0">' + (started ? 'Open' : 'Not started') + '</div>' +
+          (started && ready.length ? '<button class="btn sm" data-callnext="' + esc(tb) + '">Call next match</button>' : '') + qHtml + '</div>';
+      }).join('') + live.filter(function (m) { return !m.table || cfg.tables.indexOf(m.table) < 0; }).map(function (m) {
+        return tableCard(D, m, '<div class="row" style="margin-top:8px;gap:6px"><a class="btn sm" href="#/s/' + m.id + '/d">Score</a><button class="btn sm ghost" data-mp="' + m.id + '">Manage</button></div>');
+      }).join('') + '</div>';
+      // waiting matches, by round: time, book a table, call now
+      if (!waiting.length) return html + '<div class="empty">No matches waiting.</div>';
+      var groups = {}, order = [];
+      waiting.forEach(function (m) { var k = m.stage + '|' + m.round; if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(m); });
+      order.sort(function (a, b) { return groups[a][0].seq - groups[b][0].seq; });
+      html += '<div class="section-title"><h3 style="margin:0">Waiting matches</h3></div><p class="hint" style="margin-top:-4px"><b>Book</b> a table to queue a match there (the # is its place in that table\'s queue). When a table frees up, its booked matches go first; unbooked matches fill any table.' + (started ? ' <b>Call</b> puts a match on a free table right now.' : '') + '</p>';
+      var later = [];
+      order.forEach(function (k) {
+        var list = groups[k].sort(function (a, b) { return ((busyP[a.p1] || busyP[a.p2]) ? 1 : 0) - ((busyP[b.p1] || busyP[b.p2]) ? 1 : 0) || a.seq - b.seq; }), m0 = list[0];
+        var title = m0.stage === 'RR' ? 'Round robin · Round ' + m0.round : m0.label;
+        if (started && !list.some(function (m) { return m.status === 'ready' || m.plan || m.time; })) { later.push(title + ' (' + list.length + ')'); later.push(k); return; }
+        html += roundCard(k, list, m0, title);
       });
-      live.filter(function (m) { return !m.table || cfg.tables.indexOf(m.table) < 0; }).forEach(function (m) {
-        html += tableCard(D, m, '<div class="row" style="margin-top:8px;gap:6px"><a class="btn sm" href="#/s/' + m.id + '/d">Score</a><button class="btn sm ghost" data-off="' + m.id + '">Off table</button></div>');
-      });
-      html += '</div><div class="section-title"><h3 style="margin:0">Ready to call</h3></div>';
-      if (!ready.length) html += '<div class="empty">Nothing waiting.</div>';
-      ready.sort(function (a, b) { return ((busyP[a.p1] || busyP[a.p2]) ? 1 : 0) - ((busyP[b.p1] || busyP[b.p2]) ? 1 : 0) || a.seq - b.seq; });
-      if (ready.length) html += '<div class="card flush"><div class="tbl-wrap"><table><thead><tr><th>Match</th><th>Players</th><th>Race</th><th></th></tr></thead><tbody>' + ready.slice(0, 40).map(function (m) {
-        var blocked = busyP[m.p1] || busyP[m.p2];
-        return '<tr><td><small>' + esc(m.stage === 'RR' ? 'Grp ' + m.grp + ' R' + m.round : 'M' + D.num[m.id] + ' ' + m.label) + '</small></td><td>' + esc(D.nm(m.p1)) + ' <span class="dim">vs</span> ' + esc(D.nm(m.p2)) + (blocked ? ' <span class="pill">player busy</span>' : '') + '</td>' +
-          '<td><small>' + esc(raceLabel(cfg, m)) + '</small></td><td class="row" style="gap:4px;flex-wrap:nowrap"><select data-tsel="' + m.id + '" style="width:auto;padding:4px">' + free.map(function (tb) { return '<option>' + esc(tb) + '</option>'; }).join('') + '</select><button class="btn sm primary" data-call="' + m.id + '"' + (free.length ? '' : ' disabled') + '>Call</button></td></tr>';
-      }).join('') + '</tbody></table></div></div>';
+      if (later.length) {
+        var inner = ''; for (var li = 0; li < later.length; li += 2) { var kk = later[li + 1], l2 = groups[kk]; inner += roundCard(kk, l2, l2[0], l2[0].stage === 'RR' ? 'Round robin · Round ' + l2[0].round : l2[0].label); }
+        html += '<details class="later" style="margin-top:10px"><summary class="btn sm ghost">Show later rounds (' + (later.length / 2) + ') — waiting on results</summary>' + inner + '</details>';
+      }
       return html;
+      function roundCard(k, list, m0, title) {
+        var html = '';
+        html += '<div class="card flush" style="margin-top:10px"><div class="row between" style="padding:10px 14px"><h3 style="margin:0">' + esc(title) + '</h3>' +
+          '<div class="row" style="gap:6px"><small class="muted">Time for the round</small><input type="time" data-rtime="' + m0.stage + '|' + m0.round + '" style="width:auto;padding:5px"><button class="btn sm" data-rset="' + m0.stage + '|' + m0.round + '">Set</button></div></div>' +
+          '<div class="tbl-wrap"><table><thead><tr><th>Match</th><th>Players</th><th>Time</th><th>Book table</th><th>#</th>' + (started ? '<th>Now</th>' : '') + '</tr></thead><tbody>' +
+          list.map(function (m) {
+            var blocked = busyP[m.p1] || busyP[m.p2], canCall = started && m.status === 'ready' && !blocked && free.length;
+            return '<tr><td><button class="link" style="text-decoration:none" data-mp="' + m.id + '"><small>' + esc(m.stage === 'RR' ? 'Grp ' + m.grp : 'M' + D.num[m.id]) + '</small></button></td>' +
+              '<td>' + esc(D.nm(m.p1, m.src1)) + ' <span class="dim">vs</span> ' + esc(D.nm(m.p2, m.src2)) + (blocked ? ' <span class="pill">player busy</span>' : m.status === 'waiting' ? ' <span class="pill">waiting on results</span>' : '') + '</td>' +
+              '<td><input type="time" data-ptime="' + m.id + '" value="' + esc(m.time || '') + '" style="width:auto;padding:4px"></td>' +
+              '<td><select data-pplan="' + m.id + '" style="width:auto;padding:4px"><option value="">—</option>' + cfg.tables.map(function (tb) { return '<option value="' + esc(tb) + '"' + (String(m.plan) === String(tb) ? ' selected' : '') + '>' + esc(tb) + '</option>'; }).join('') + '</select></td>' +
+              '<td>' + (m.plan ? '<input data-porder="' + m.id + '" value="' + esc(m.planOrder) + '" style="width:44px;padding:4px" inputmode="numeric">' : '') + '</td>' +
+              (started ? '<td class="row" style="gap:4px;flex-wrap:nowrap">' + (canCall ? '<select data-tsel="' + m.id + '" style="width:auto;padding:4px">' + free.map(function (tb) { return '<option' + (String(m.plan) === tb ? ' selected' : '') + '>' + esc(tb) + '</option>'; }).join('') + '</select><button class="btn sm primary" data-call="' + m.id + '">Call</button>' : '') + '</td>' : '') + '</tr>';
+          }).join('') + '</tbody></table></div></div>';
+        return html;
+      }
     }
 
     function matchesTab() {
       var ms = D.T.matches.filter(function (m) { return m.status !== 'void'; });
       if (!ms.length) return '<div class="card empty">No matches yet.</div>';
       return '<input id="mfind" placeholder="Filter by player…" style="max-width:300px;margin-bottom:10px"><div id="mlist">' + matchList(D, ms, true) + '</div>' +
-        '<p class="hint">Use the Table box to put a ready match on a table (or move a live one). Use Score to correct any result. To change a race or reset a match, open it and use the director tools at the bottom.</p>';
+        '<p class="hint"><b>Manage</b> opens everything for that match in one place: scoresheet, override score, table, messages, race and reset. Tables are run from the Tables tab.</p>';
     }
 
+    /* places update by themselves as players are knocked out; locked when the tournament is finished */
+    function livePlaces() {
+      var t = D.T.t, cfg = D.cfg, out = {};
+      if (t.status === 'complete') { D.T.entries.forEach(function (e) { out[e.id] = Number(e.place) || ''; }); return out; }
+      if (!D.ko.length) return out;
+      var pl = E.placements(cfg, D.T.entries, D.T.matches, D.st);
+      D.T.entries.forEach(function (e) { out[e.id] = isAlive(D, e.id) && !t.champion ? '' : pl[e.id] || ''; });
+      if (t.champion) out[t.champion] = 1;
+      return out;
+    }
     function moneyTab() {
-      var cfg = D.cfg, es = D.T.entries;
-      var pv = E.payouts(cfg, es.map(function (e) { return { id: e.id, paid: e.paid, amount: e.amount, place: e.place, payoutOverride: e.payoutOverride, size: e.size }; }));
-      var ranked = es.slice().sort(function (a, b) { return (Number(a.place) || 999) - (Number(b.place) || 999) || a.name.localeCompare(b.name); });
+      var cfg = D.cfg, es = D.T.entries, places = livePlaces();
+      var pv = E.payouts(cfg, es.map(function (e) { return { id: e.id, paid: e.paid, amount: e.amount, place: places[e.id], payoutOverride: e.payoutOverride, size: e.size }; }));
+      var ranked = es.slice().sort(function (a, b) { return (Number(places[a.id]) || 999) - (Number(places[b.id]) || 999) || a.name.localeCompare(b.name); });
+      var pct = (cfg.payoutPct || []), pctSum = pct.reduce(function (a, b) { return a + Number(b); }, 0);
+      var amounts = pct.map(function (p, i) { return (i + 1) + ordinal(i + 1).replace(/^\d+/, '') + ': ' + p + '% ≈ ' + money(Math.floor(pv.fund * p / 100 / (cfg.roundTo || 1)) * (cfg.roundTo || 1)); });
       return '<div class="grid g3" style="grid-template-columns:repeat(auto-fill,minmax(140px,1fr))">' +
-        [[pv.paidCount + ' / ' + pv.players, 'Paid'], [money(pv.collected), 'Collected'], [money(pv.house), 'House (' + (cfg.housePct || 0) + '%)'], [money(pv.added), 'Added'], [money(pv.fund), 'Prize fund'], [money(pv.allocated), 'Allocated']]
+        [[pv.paidCount + ' / ' + pv.players, 'Paid'], [money(pv.collected), 'Collected'], [money(pv.house), 'House (' + (cfg.housePct || 0) + '%)'], [money(pv.added), 'Added'], [money(pv.fund), 'Prize fund'], [money(pv.allocated), 'Paying out']]
           .map(function (x) { return '<div class="stat"><b>' + x[0] + '</b><span>' + x[1] + '</span></div>'; }).join('') + '</div>' +
-        '<p class="hint" style="margin-top:10px">Payout split: ' + esc(cfg.payoutPct.join(' / ')) + '% · tied places share the combined amount · rounded down to $' + cfg.roundTo + '. Places are calculated when you press Calculate or finish.</p>' +
-        '<div class="row" style="margin-bottom:10px"><button class="btn" data-a="preview">Calculate places & payouts now</button></div>' +
+        '<div class="card" style="margin-top:12px"><h3>Payout split</h3><div class="fgrid">' +
+        '<label class="f">Payout % by place<input id="mPct" value="' + esc(pct.join(', ')) + '" placeholder="50, 30, 20"></label>' +
+        '<label class="f">Entry fee ($)<input id="mFee" inputmode="decimal" value="' + esc(cfg.entryFee) + '"></label>' +
+        '<label class="f">House (%)<input id="mHouse" inputmode="decimal" value="' + esc(cfg.housePct) + '"></label>' +
+        '<label class="f">Added money ($)<input id="mAdded" inputmode="decimal" value="' + esc(cfg.addedMoney) + '"></label>' +
+        '<label class="f">Round down to ($)<input id="mRound" inputmode="numeric" value="' + esc(cfg.roundTo) + '"></label></div>' +
+        '<div class="row"><button class="btn primary sm" data-a="saveMoney">Save</button><small class="' + (pctSum === 100 ? 'muted' : '') + '" style="' + (pctSum === 100 ? '' : 'color:#ff8a8f') + '">Adds up to ' + pctSum + '%' + (pctSum === 100 ? '' : ' — should be 100%') + '</small></div>' +
+        '<p class="hint" style="margin:8px 0 0">' + esc(amounts.join(' · ')) + '. Tied places share the combined amount. Use <b>Override $</b> below to set any one payout by hand.</p></div>' +
+        '<p class="hint">Places fill in automatically as players are knocked out, so you can pay people as they finish. They lock when you press Finish tournament.</p>' +
         '<div class="card flush"><div class="tbl-wrap"><table><thead><tr><th>Place</th><th>Player</th><th class="num">Payout</th><th class="num">Override $</th><th>Paid out</th></tr></thead><tbody>' +
         ranked.map(function (e) {
-          return '<tr><td>' + esc(e.place ? ordinal(e.place) : '') + '</td><td>' + esc(e.name) + '</td><td class="num"><b>' + (pv.payouts[e.id] ? money(pv.payouts[e.id]) : '') + '</b></td>' +
-            '<td class="num"><input data-ovr="' + e.id + '" value="' + esc(e.payoutOverride) + '" style="width:80px;padding:4px;text-align:right" inputmode="decimal"></td><td><input type="checkbox" data-po="' + e.id + '" ' + (e.paidOut ? 'checked' : '') + '></td></tr>';
+          var pl = places[e.id];
+          return '<tr><td>' + (pl ? ordinal(pl) : '<span class="dim">still in</span>') + '</td><td>' + esc(e.name) + '</td><td class="num"><b>' + (pv.payouts[e.id] ? money(pv.payouts[e.id]) : '') + '</b>' + (e.payoutOverride !== '' && e.payoutOverride != null ? ' <span class="pill gold">override</span>' : '') + '</td>' +
+            '<td class="num"><input data-ovr="' + e.id + '" value="' + esc(e.payoutOverride) + '" placeholder="auto" style="width:80px;padding:4px;text-align:right" inputmode="decimal"></td><td><input type="checkbox" data-po="' + e.id + '" ' + (e.paidOut ? 'checked' : '') + '></td></tr>';
         }).join('') + '</tbody></table></div></div>';
     }
 
@@ -1199,8 +1380,8 @@
         var a = b.getAttribute('data-a');
         b.onclick = function () {
           if (a === 'draw') act(b, 'drawGroups', { tid: id }, function (r) { return 'Drawn: ' + r.plan.groups + ' group(s), top ' + r.plan.advance + ' + ' + r.plan.wildcards + ' wild cards'; });
-          else if (a === 'startRR') { if (confirm('Create the round robin schedule? Players and groups lock in. Nobody is called until you press Start play.')) act(b, 'startRoundRobin', { tid: id }, function (r) { return r.matches + ' matches created — now plan tables & times'; }).then(function () { location.hash = '#/admin/t/' + id + '/plan'; }); }
-          else if (a === 'startBracket') { if (confirm('Draw the bracket? Players lock in. Nobody is called until you press Start play.')) act(b, 'startBracket', { tid: id }, 'Bracket drawn — now plan tables & times').then(function () { location.hash = '#/admin/t/' + id + '/plan'; }); }
+          else if (a === 'startRR') { if (confirm('Create the round robin schedule? Players and groups lock in. Nobody is called until you press Start play.')) act(b, 'startRoundRobin', { tid: id }, function (r) { return r.matches + ' matches created — now plan tables & times'; }).then(function () { location.hash = '#/admin/t/' + id + '/tables'; }); }
+          else if (a === 'startBracket') { if (confirm('Draw the bracket? Players lock in. Nobody is called until you press Start play.')) act(b, 'startBracket', { tid: id }, 'Bracket drawn — now plan tables & times').then(function () { location.hash = '#/admin/t/' + id + '/tables'; }); }
           else if (a === 'startPlay') { if (confirm('Start play? Planned matches go on their tables and those players get their message.')) act(b, 'startPlay', { tid: id }, function (r) { return 'Play started — ' + r.called + ' match' + (r.called === 1 ? '' : 'es') + ' called'; }).then(function () { location.hash = '#/admin/t/' + id + '/tables'; }); }
           else if (a === 'undoDraw') { if (confirm('Undo the draw? All matches, planned tables and times are removed.')) act(b, 'undoDraw', { tid: id }, 'Draw removed').then(function () { location.hash = '#/admin/t/' + id + '/players'; }); }
           else if (a === 'finals') {
@@ -1224,8 +1405,15 @@
           else if (a === 'drawTeams') { if (confirm('Randomly group everyone who isn\'t in a ' + (D.cfg.teamMode === 'doubles' ? 'pair' : 'team') + ' yet?')) act(b, 'drawTeams', { tid: id }, function (r) { return r.made + ' made' + (r.leftover ? ', ' + r.leftover + ' left over' : ''); }); }
           else if (a === 'saveSeeds') { Promise.all($$('[data-seed]').map(function (i) { return api('updateEntry', { id: i.getAttribute('data-seed'), seed: i.value }); })).then(function () { toast('Seeds saved'); load(); }); }
           else if (a === 'saveTb') { Promise.all($$('[data-tb]').map(function (i) { return api('updateEntry', { id: i.getAttribute('data-tb'), tb: i.value }); })).then(function () { toast('Playoff order saved'); load(); }); }
-          else if (a === 'preview') act(b, 'previewFinish', { tid: id }, 'Places & payouts calculated');
+          else if (a === 'saveMoney') act(b, 'setMoney', { tid: id, payoutPct: $('#mPct').value, entryFee: $('#mFee').value, housePct: $('#mHouse').value, addedMoney: $('#mAdded').value, roundTo: $('#mRound').value }, 'Payout settings saved');
           else if (a === 'qr') showQR();
+          else if (a === 'poster') posterForm();
+          else if (a === 'gtSplit') {
+            var gs = Object.keys(D.st || {}).sort(), tbs = D.cfg.tables, map = {}, per = Math.floor(tbs.length / gs.length), extra = tbs.length % gs.length, k = 0;
+            gs.forEach(function (g, i) { var n = per + (i < extra ? 1 : 0); map[g] = tbs.slice(k, k + n); k += n; });
+            saveGT(map, 'Tables split between ' + gs.length + ' groups');
+          }
+          else if (a === 'gtClear') saveGT({}, 'Every table is open to every group');
         };
       });
       // add player search
@@ -1261,16 +1449,7 @@
       $$('[data-copy]').forEach(function (b) { b.onclick = function () { copy(b.getAttribute('data-copy')); }; });
       $$('[data-call]').forEach(function (b) { b.onclick = function () { var mid = b.getAttribute('data-call'), sel = $('[data-tsel="' + mid + '"]'); act(b, 'callMatch', { id: mid, table: sel ? sel.value : '' }, function (r) { return 'Called to table ' + r.table; }); }; });
       $$('[data-callnext]').forEach(function (b) {
-        b.onclick = function () {
-          var tb = b.getAttribute('data-callnext'), live = D.T.matches.filter(function (m) { return m.status === 'live'; }), busyP = {};
-          live.forEach(function (m) { busyP[m.p1] = 1; busyP[m.p2] = 1; });
-          var cand = D.T.matches.filter(function (x) { return x.status === 'ready' && !busyP[x.p1] && !busyP[x.p2]; });
-          var m = cand.filter(function (x) { return String(x.plan) === String(tb); }).sort(function (a, c) { return (Number(a.planOrder) || 999) - (Number(c.planOrder) || 999) || a.seq - c.seq; })[0] ||
-            cand.filter(function (x) { return !x.plan; }).sort(function (a, c) { return a.seq - c.seq; })[0] ||
-            cand.sort(function (a, c) { return a.seq - c.seq; })[0];
-          if (!m) return toast('Every ready match has a player who is still playing', true);
-          act(b, 'callMatch', { id: m.id, table: tb }, 'Called to table ' + tb);
-        };
+        b.onclick = function () { var tb = b.getAttribute('data-callnext'); act(b, 'fillTables', { tid: id, table: tb }, 'Called to table ' + tb); };
       });
       var planSave = function (args, msg) { return api('setPlan', args).then(function () { if (msg) toast(msg); load(true); }, function (e) { toast(e.message, true); load(true); }); };
       $$('[data-pplan]').forEach(function (sl) { sl.onchange = function () { planSave({ id: sl.getAttribute('data-pplan'), plan: sl.value }, sl.value ? 'Booked on table ' + sl.value : 'Unbooked'); }; });
@@ -1283,6 +1462,18 @@
           busy(b, api('setRoundTime', { tid: id, stage: parts[0], round: Number(parts[1]), time: inp.value })).then(function (r) { toast(r.updated + ' matches set to ' + fmtTime(inp.value)); load(true); });
         };
       });
+      function saveGT(map, msg) { api('setGroupTables', { tid: id, map: map }).then(function () { toast(msg); load(true); }, function (e) { toast(e.message, true); }); }
+      $$('[data-gt]').forEach(function (b) {
+        b.onclick = function () {
+          var p = b.getAttribute('data-gt').split('|'), g = p[0], tb = p[1], map = JSON.parse(JSON.stringify(D.cfg.groupTables || {}));
+          var had = (map[g] || []).indexOf(tb) >= 0;
+          Object.keys(map).forEach(function (k) { map[k] = (map[k] || []).filter(function (x) { return x !== tb; }); });
+          if (!had) (map[g] = map[g] || []).push(tb);
+          saveGT(map, had ? 'Table ' + tb + ' is open to any group' : 'Table ' + tb + ' → Group ' + g);
+        };
+      });
+      $$('[data-mp]').forEach(function (b) { b.onclick = function (e) { e.preventDefault(); matchPanel(b.getAttribute('data-mp')); }; });
+      $$('[data-ovm]').forEach(function (b) { b.onclick = function () { overrideForm(D, D.by[b.getAttribute('data-ovm')], function () { load(); }); }; });
       $$('[data-msel],[data-assign]').forEach(function (sl) {
         sl.onchange = function () {
           if (!sl.value) return;
@@ -1300,7 +1491,7 @@
     }
 
     function showMessages(m, msgs) {
-      var race = (m.stage === 'RR' && D.cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(D.cfg, m.race);
+      var race = (m.stage === 'RR' && D.cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(E.cfgFor(D.cfg, m), m.race);
       var line = D.nm(m.p1) + ' vs ' + D.nm(m.p2) + ' - Table ' + m.table + ' - ' + race;
       modal('<h2>Text / email the players</h2><p class="muted"><b>Email</b> sends the table email through the app. <b>Text</b> opens your phone\'s messaging app with the message ready.</p>' +
         '<p style="font-size:13px"><b>' + esc(line) + '</b></p>' + msgs.map(function (x, i) {
@@ -1318,6 +1509,62 @@
           }
           $$('[data-sendmail]', c).forEach(function (b) { b.onclick = function () { send(b, b.getAttribute('data-sendmail')); }; });
           var all = $('[data-sendall]', c); if (all) all.onclick = function () { send(all, ''); };
+        });
+    }
+    /* everything for one match in one place */
+    function matchPanel(mid) {
+      var m = D.by[mid]; if (!m) return;
+      var cfg = D.cfg, c = E.computeMatch(m, cfg), t = D.T.t, started = ['roundrobin', 'finals', 'bracket'].indexOf(t.status) >= 0;
+      var live = D.T.matches.filter(function (x) { return x.status === 'live' && x.id !== m.id; });
+      var free = cfg.tables.filter(function (tb) { return !live.some(function (x) { return x.table === tb; }); });
+      var stTxt = m.status === 'live' ? (E.truthy(m.pending) ? 'Awaiting confirm' : 'Playing') + (m.table ? ' on table ' + m.table : '') : m.status === 'done' ? 'Final' + (m.override && m.override.on ? ' (set by director' + (m.override.note ? ': ' + m.override.note : '') + ')' : '') : m.status === 'ready' ? 'Ready — not on a table' : 'Waiting on earlier results';
+      var sec = function (title, body) { return '<div style="border-top:1px solid var(--line);padding:10px 0"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">' + title + '</div>' + body + '</div>'; };
+      var html = '<h2 style="margin-bottom:2px">' + esc(m.label) + (D.num[m.id] ? ' · M' + D.num[m.id] : '') + '</h2><p class="muted" style="margin-top:0">' + esc(raceLabel(cfg, m)) + ' · ' + esc(stTxt) + '</p>' +
+        '<div class="board" style="margin:8px 0"><div class="side" style="padding:8px"><div class="nm" style="min-height:0">' + esc(D.nm(m.p1, m.src1)) + '</div><div class="big" style="font-size:40px">' + (m.status === 'waiting' ? '–' : c.s1) + '</div></div>' +
+        '<div class="side" style="padding:8px"><div class="nm" style="min-height:0">' + esc(D.nm(m.p2, m.src2)) + '</div><div class="big" style="font-size:40px">' + (m.status === 'waiting' ? '–' : c.s2) + '</div></div></div>';
+      var ok = m.p1 && m.p2 && m.p1 !== 'BYE' && m.p2 !== 'BYE';
+      if (ok) html += sec('Score', '<div class="row"><a class="btn sm primary" href="#/s/' + m.id + '/d">Open scoresheet</a><button class="btn sm" data-x="override">Override score</button></div>');
+      // tables
+      var tb = '';
+      if (started && m.status === 'live') tb = '<div class="row"><select id="mpTable" style="width:auto;padding:5px"><option value="">Move to…</option>' + free.filter(function (x) { return x !== m.table; }).map(function (x) { return '<option value="' + esc(x) + '">Table ' + esc(x) + '</option>'; }).join('') + '</select><button class="btn sm" data-x="move">Move</button><button class="btn sm ghost" data-x="off">Take off table</button></div>';
+      else if (started && m.status === 'ready') tb = '<div class="row"><select id="mpTable" style="width:auto;padding:5px">' + free.map(function (x) { return '<option value="' + esc(x) + '"' + (String(m.plan) === x ? ' selected' : '') + '>Table ' + esc(x) + '</option>'; }).join('') + '</select><button class="btn sm primary" data-x="call"' + (free.length ? '' : ' disabled') + '>Call to table now</button></div>';
+      if (m.status === 'ready' || m.status === 'waiting') tb += '<div class="row" style="margin-top:6px"><small class="muted">Book table</small><select id="mpPlan" style="width:auto;padding:5px"><option value="">—</option>' + cfg.tables.map(function (x) { return '<option value="' + esc(x) + '"' + (String(m.plan) === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
+        '<small class="muted">Time</small><input type="time" id="mpTime" value="' + esc(m.time || '') + '" style="width:auto;padding:5px"><button class="btn sm" data-x="plan">Save</button></div>';
+      if (tb) html += sec('Table', tb);
+      if (ok && m.status !== 'waiting') html += sec('Players', '<div class="row"><button class="btn sm" data-x="msg">Text / email players</button></div>');
+      if (ok && m.status !== 'done') html += sec('Race', '<div class="row"><input id="mpRace" type="number" min="1" value="' + esc(m.race) + '" style="width:90px;padding:5px"><button class="btn sm" data-x="race">Change race</button></div>');
+      if (ok && (m.games || []).length || (m.override && m.override.on)) html += sec('Start over', '<button class="btn sm danger" data-x="reset">Reset match (clear all scores)</button>');
+      html += '<button class="btn block ghost" data-close style="margin-top:6px">Close</button>';
+      modal(html, function (cEl) {
+        var X = function (k) { return $('[data-x=' + k + ']', cEl); };
+        var done = function (msg) { return function () { closeModal(); toast(msg); load(); }; };
+        if (X('override')) X('override').onclick = function () { overrideForm(D, m, function () { load(); }); };
+        if (X('move')) X('move').onclick = function () { var v = $('#mpTable', cEl).value; if (!v) return toast('Pick a table', true); var n = confirm('Message the players about the new table?'); busy(this, api('callMatch', { id: m.id, table: v, notify: n })).then(done('Moved to table ' + v)); };
+        if (X('call')) X('call').onclick = function () { var v = $('#mpTable', cEl).value; busy(this, api('callMatch', { id: m.id, table: v })).then(done('Called to table ' + v)); };
+        if (X('off')) X('off').onclick = function () { busy(this, api('uncallMatch', { id: m.id })).then(done('Taken off the table')); };
+        if (X('plan')) X('plan').onclick = function () { busy(this, api('setPlan', { id: m.id, plan: $('#mpPlan', cEl).value, time: $('#mpTime', cEl).value })).then(done('Saved')); };
+        if (X('msg')) X('msg').onclick = function () { api('matchMessages', { id: m.id }).then(function (r) { showMessages(m, r.messages); }); };
+        if (X('race')) X('race').onclick = function () { var v = $('#mpRace', cEl).value; busy(this, api('editMatch', { id: m.id, race: v })).then(done('Race changed to ' + v)); };
+        if (X('reset')) X('reset').onclick = function () { if (confirm('Clear every rack/game in this match?')) busy(this, api('editMatch', { id: m.id, reset: true })).then(done('Match reset')); };
+      });
+    }
+
+    function posterForm() {
+      var cur = D.cfg.poster;
+      modal('<h2>Tournament poster</h2><p class="muted" style="margin-top:-6px">Shows on the public page and the home page while the tournament is coming up.</p>' +
+        (cur ? '<div style="text-align:center;margin-bottom:10px"><img src="' + esc(cur) + '" style="max-width:100%;max-height:40vh;border-radius:8px"></div>' : '') +
+        '<label class="f">Upload a picture<input type="file" id="pfile" accept="image/*"></label>' +
+        '<p class="hint">JPG or PNG. It\'s shrunk on your device first, then saved in a “Tournament Posters” folder in the Google Drive that runs the app.</p>' +
+        '<label class="f">…or paste a link to an image<input id="purl" placeholder="https://…"></label>' +
+        '<p class="hint">A Google Drive share link works too — set it to “Anyone with the link”.</p>' +
+        '<div class="row"><button class="btn primary" id="psave">Save poster</button>' + (cur ? '<button class="btn danger" id="pclear">Remove</button>' : '') + '<button class="btn ghost" data-close>Cancel</button></div>', function (c) {
+          $('#psave', c).onclick = function () {
+            var btn = this, f = $('#pfile', c).files[0], url = $('#purl', c).value.trim();
+            var p = f ? shrinkImage(f, 1600).then(function (d) { return api('setPoster', { tid: id, mime: 'image/jpeg', data: d.split(',')[1] }); })
+              : url ? api('setPoster', { tid: id, url: url }) : Promise.reject(new Error('Choose a picture or paste a link'));
+            busy(btn, p).then(function () { closeModal(); toast('Poster saved'); load(); });
+          };
+          var cl = $('#pclear', c); if (cl) cl.onclick = function () { busy(cl, api('setPoster', { tid: id, clear: true })).then(function () { closeModal(); toast('Poster removed'); load(); }); };
         });
     }
     function showQR() {
@@ -1492,7 +1739,7 @@
       app.innerHTML = adminNav('templates') + '<h1>Templates</h1><p class="muted">Save your regular Saturday and Sunday setups once, then create each week\'s event from them. To make a template, tick “Also save as template” when creating or editing a tournament.</p>' +
         (r.templates.length ? '<div class="grid g2">' + r.templates.map(function (t) {
           var c = E.defaults(t.config);
-          return '<div class="card"><h2>' + esc(t.name) + '</h2><div class="kv"><span><b>' + c.gameType + '-ball</b></span><span>' + formatName(c) + '</span>' + raceSummary(c) + '<span>Entry ' + money(c.entryFee) + '</span></div>' +
+          return '<div class="card"><h2>' + esc(t.name) + '</h2><div class="kv"><span><b>' + E.gameLabel(c) + '</b></span><span>' + formatName(c) + '</span>' + raceSummary(c) + '<span>Entry ' + money(c.entryFee) + '</span></div>' +
             '<div class="row" style="margin-top:10px"><a class="btn primary sm" href="#/admin/new/' + t.id + '">Create tournament</a><button class="btn sm danger" data-del="' + t.id + '">Delete</button></div></div>';
         }).join('') + '</div>' : '<div class="card empty">No templates yet.</div>');
       $$('[data-del]').forEach(function (b) { b.onclick = function () { if (confirm('Delete this template?')) busy(b, api('deleteTemplate', { id: b.getAttribute('data-del') })).then(viewTemplates); }; });
@@ -1508,9 +1755,13 @@
     var mid = m[1];
     var box = document.createElement('div'); box.id = 'dirTools'; box.className = 'card';
     box.innerHTML = '<h3>Director tools</h3><div class="row"><label class="f" style="margin:0;width:140px">Race / games<input id="dtRace" type="number" min="1"></label><button class="btn sm" id="dtSaveRace">Change race</button>' +
-      '<button class="btn sm danger" id="dtReset">Reset match (clear all scores)</button></div><p class="hint" style="margin-top:8px">Resetting is blocked if the next match in the bracket has already started — reset that one first.</p>';
+      '<button class="btn sm danger" id="dtReset">Reset match (clear all scores)</button><button class="btn sm primary" id="dtOverride">Override score</button></div><p class="hint" style="margin-top:8px"><b>Override score</b> sets the final score directly (also for forfeits). Changes that affect who advances are blocked if the next match has already started — reset that one first.</p>';
     app.appendChild(box);
     $('#dtSaveRace').onclick = function () { var v = $('#dtRace').value; if (!v) return; busy(this, api('editMatch', { id: mid, race: v })).then(function () { toast('Race updated'); route(); }); };
+    $('#dtOverride').onclick = function () {
+      var tid = mid.split('-')[0];
+      api('getTournament', { id: tid }).then(function (T) { var D = derive(T); overrideForm(D, D.by[mid], function () { route(); }); });
+    };
     $('#dtReset').onclick = function () { if (confirm('Clear every rack/game in this match?')) busy(this, api('editMatch', { id: mid, reset: true })).then(function () { toast('Match reset'); route(); }); };
   }
   new MutationObserver(function () { addDirectorTools(); }).observe(app, { childList: true });

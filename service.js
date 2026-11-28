@@ -13,14 +13,14 @@ var Service = (function () {
     Tournaments: ['id', 'name', 'date', 'status', 'gameType', 'format', 'config', 'champion', 'created', 'createdBy', 'updated'],
     Entries: ['id', 'tid', 'pid', 'paid', 'amount', 'grp', 'seed', 'wildcard', 'tb', 'place', 'payout', 'payoutOverride', 'paidOut', 'rankPts', 'key', 'created', 'members', 'team', 'role', 'hcp'],
     Matches: ['id', 'tid', 'seq', 'stage', 'grp', 'round', 'pos', 'label', 'src1', 'src2', 'p1', 'p2', 'race', 'table', 'status', 'games',
-      's1', 's2', 'e1', 'e2', 'winner', 'loser', 'calledAt', 'startedAt', 'doneAt', 'updated', 'updatedBy', 'lineup', 'plan', 'planOrder', 'time', 'pending'],
+      's1', 's2', 'e1', 'e2', 'winner', 'loser', 'calledAt', 'startedAt', 'doneAt', 'updated', 'updatedBy', 'lineup', 'plan', 'planOrder', 'time', 'pending', 'override'],
     MatchHistory: null,
     Templates: ['id', 'name', 'config', 'created'],
     Invites: ['id', 'token', 'name', 'email', 'invitedBy', 'created', 'expires', 'usedBy', 'usedAt'],
     Log: ['id', 'ts', 'who', 'action', 'detail']
   };
   SCHEMA.MatchHistory = SCHEMA.Matches;
-  var JSON_FIELDS = { config: 1, games: 1, members: 1, lineup: 1 };
+  var JSON_FIELDS = { config: 1, games: 1, members: 1, lineup: 1, override: 1 };
   var STATUS_LABEL = { registration: 'Registration', drawn: 'Drawn — starting soon', roundrobin: 'Round robin', finals: 'Finals', bracket: 'In progress', complete: 'Complete' };
 
   function create(store, P) {
@@ -218,6 +218,7 @@ var Service = (function () {
       } else {
         var started = t.status !== 'registration';
         var old = cfgOf(t);
+        ['groupTables', 'poster'].forEach(function (k) { if ((a.config || {})[k] === undefined && old[k]) cfg[k] = old[k]; });   // set on the desk, not in the form
         if (started && (old.format !== cfg.format || old.gameType !== cfg.gameType || old.raceType !== cfg.raceType || old.teamMode !== cfg.teamMode)) err('Format, game, entry type and race type can\'t change once play has started');
         t.name = a.name; t.date = a.date || ''; t.config = cfg; t.gameType = cfg.gameType; t.format = cfg.format;
         // push race changes onto matches that haven't started
@@ -465,8 +466,16 @@ var Service = (function () {
     }
     /* next match for a table: matches planned for this table first (queue order), then unplanned ones.
        Matches planned for a different table are left for that table. */
-    function nextReady(ms, busy, table) {
-      var free = ms.filter(function (m) { return m.status === 'ready' && m.p1 && m.p2 && !busy[m.p1] && !busy[m.p2]; });
+    /* Round robin: each group can own tables (cfg.groupTables = { A: ['1','2'], B: ['3','4'] }).
+       A group with tables only plays on them; tables nobody owns are open to any group; finals ignore this. */
+    function groupAllows(cfg, m, table) {
+      if (!table || m.stage !== 'RR' || !cfg || !cfg.groupTables) return true;
+      var gt = cfg.groupTables, mine = gt[m.grp];
+      if (mine && mine.length) return mine.indexOf(String(table)) >= 0;
+      return !Object.keys(gt).some(function (g) { return (gt[g] || []).indexOf(String(table)) >= 0; });
+    }
+    function nextReady(ms, busy, table, cfg) {
+      var free = ms.filter(function (m) { return m.status === 'ready' && m.p1 && m.p2 && !busy[m.p1] && !busy[m.p2] && groupAllows(cfg, m, table); });
       var mine = free.filter(function (m) { return table && String(m.plan) === String(table); })
         .sort(function (a, b) { return (Number(a.planOrder) || 999) - (Number(b.planOrder) || 999) || a.seq - b.seq; });
       if (mine.length) return mine[0];
@@ -478,7 +487,7 @@ var Service = (function () {
       var tables = onlyTable ? [onlyTable] : freeTables(cfg, ms);
       tables.forEach(function (tb) {
         if (!freeTables(cfg, ms).some(function (x) { return x === tb; })) return;
-        var m = nextReady(ms, busyPlayers(ms), tb); if (!m) return;
+        var m = nextReady(ms, busyPlayers(ms), tb, cfg); if (!m) return;
         callOne(t, cfg, m, tb, who, true); called.push(m);
       });
       return called;
@@ -496,7 +505,7 @@ var Service = (function () {
        Subject & first line:  "Player vs Player - Table 3 - Race to 5"  */
     function matchLine(t, m, ps, es) {
       var cfg = cfgOf(t), a = es[m.p1], b = es[m.p2];
-      var race = (m.stage === 'RR' && cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(cfg, m.race);
+      var race = (m.stage === 'RR' && cfg.teamMode !== 'teams') ? m.race + ' games' : E.raceText(E.cfgFor(cfg, m), m.race);
       return (a ? entryName(a, ps) : '?') + ' vs ' + (b ? entryName(b, ps) : '?') + ' - Table ' + m.table + ' - ' + race;
     }
     function notifyMatch(t, m, onlyEntry) {
@@ -541,7 +550,61 @@ var Service = (function () {
 
     function fillTablesAction(a, me) {
       var t = need('Tournaments', a.tid); if (t.status === 'drawn') err('Press "Start play" first');
+      if (a.table) {
+        var cfg0 = cfgOf(t), ms0 = tMatches(t.id);
+        if (ms0.some(function (x) { return x.status === 'live' && x.table === String(a.table); })) err('Table ' + a.table + ' is in use');
+        var nx0 = nextReady(ms0, busyPlayers(ms0), String(a.table), cfg0);
+        if (!nx0) err('No match can go on table ' + a.table + ' right now (players still playing' + (cfg0.groupTables ? ', or no match from the group that owns this table' : '') + ')');
+        callOne(t, cfg0, nx0, String(a.table), me.name, true); touch(t);
+        return { called: 1, match: nx0.id };
+      }
       var c = fillTables(t, me.name); touch(t); return { called: c.length };
+    }
+
+    /* tournament poster: upload (stored in the owner's Google Drive) or a link */
+    function setPoster(a, me) {
+      var t = need('Tournaments', a.tid), raw = t.config || {};
+      if (a.clear) { raw.poster = ''; }
+      else if (a.url) {
+        var u = String(a.url).trim();
+        if (!/^https:\/\//i.test(u)) err('Paste a link that starts with https://');
+        raw.poster = driveView(u);
+      } else if (a.data) {
+        if (String(a.data).length > 6000000) err('That image is too big — try a smaller one');
+        var mime = /^image\/(jpeg|png|webp|gif)$/.test(a.mime) ? a.mime : 'image/jpeg';
+        raw.poster = P.saveImage(('poster-' + t.name).replace(/[^\w\- ]+/g, '').slice(0, 60) + '.' + mime.split('/')[1], mime, a.data);
+      } else err('Choose an image or paste a link');
+      t.config = raw; touch(t); log(me.name, 'setPoster', a.clear ? 'removed' : 'set');
+      return { poster: raw.poster };
+    }
+    // turn a normal Google Drive share link into one that shows as an image
+    function driveView(u) {
+      var m = u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([\w-]{20,})/);
+      return m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w1600' : u;
+    }
+
+    function setMoney(a, me) {
+      var t = need('Tournaments', a.tid), raw = t.config || {};
+      if (a.payoutPct !== undefined) {
+        var pct = String(a.payoutPct).split(/[ ,\/]+/).map(Number).filter(function (x) { return x > 0; });
+        if (!pct.length) err('Enter at least one payout %');
+        raw.payoutPct = pct;
+      }
+      ['entryFee', 'housePct', 'addedMoney', 'roundTo'].forEach(function (k) { if (a[k] !== undefined && a[k] !== '') { var v = Number(a[k]); if (isNaN(v) || v < 0) err('Check the ' + k + ' amount'); raw[k] = v; } });
+      t.config = raw; recalcPayouts(t); touch(t); log(me.name, 'setMoney', JSON.stringify(raw.payoutPct));
+      return { ok: true };
+    }
+
+    function setGroupTables(a, me) {
+      var t = need('Tournaments', a.tid), cfg = cfgOf(t), map = {}, used = {};
+      Object.keys(a.map || {}).forEach(function (g) {
+        if (!/^[A-Z]$/.test(g)) return;
+        map[g] = (a.map[g] || []).map(String).filter(function (tb) { if (cfg.tables.indexOf(tb) < 0 || used[tb]) return false; used[tb] = 1; return true; })
+          .sort(function (x, y) { return cfg.tables.indexOf(x) - cfg.tables.indexOf(y); });
+      });
+      var raw = t.config || {}; raw.groupTables = map; t.config = raw;
+      touch(t); log(me.name, 'setGroupTables', JSON.stringify(map));
+      return { groupTables: map };
     }
 
     function notifyLinks(a, me) {
@@ -587,7 +650,7 @@ var Service = (function () {
       var ms = tMatches(t.id), called = [];
       // 1) every table with a planned match gets its first one
       cfg.tables.forEach(function (tb) {
-        var m = nextReady(ms, busyPlayers(ms), tb);
+        var m = nextReady(ms, busyPlayers(ms), tb, cfg);
         if (m && String(m.plan) === String(tb)) { callOne(t, cfg, m, tb, me.name, true); called.push(m); }
       });
       // 2) auto-call fills the rest with unplanned matches
@@ -627,6 +690,7 @@ var Service = (function () {
       if (m.status === 'waiting') err('This match is not ready yet');
       if (!dir && m.status === 'ready') err('Wait until your match is called to a table');
       if (!dir && m.status === 'done') err('This result has been confirmed — ask a director if it needs changing');
+      if (!dir && m.override && m.override.on) err('A director has set the score for this match');
       var all = tMatches(t.id);
       var games = sanitizeGames(a.games || [], m.stage, cfg.teamMode === 'teams');
       if (cfg.teamMode === 'teams') {
@@ -679,6 +743,33 @@ var Service = (function () {
       return { match: m };
     }
 
+    /* director sets the final score directly (also used for forfeits) */
+    function overrideMatch(a, me) {
+      var m = need('Matches', a.id), t = need('Tournaments', m.tid), cfg = cfgOf(t);
+      if (t.status === 'complete') err('Reopen the tournament first');
+      if (!m.p1 || !m.p2 || m.p1 === 'BYE' || m.p2 === 'BYE') err('Both players need to be known first');
+      var all = tMatches(t.id), wasDone = m.status === 'done', oldWinner = m.winner;
+      var ov = null;
+      if (!a.clear) {
+        var num = function (v) { v = Number(v); return isNaN(v) || v < 0 ? 0 : Math.round(v * 100) / 100; };
+        ov = { on: true, s1: num(a.s1), s2: num(a.s2), w1: num(a.w1), w2: num(a.w2), e1: num(a.e1), e2: num(a.e2), winner: Number(a.winner) || 0, by: me.name, at: P.now(), note: String(a.note || '').slice(0, 100) };
+        if (!ov.winner) ov.winner = ov.s1 > ov.s2 ? 1 : ov.s2 > ov.s1 ? 2 : 0;
+        if (!ov.winner && m.stage !== 'RR') err('A knockout match needs a winner');
+      }
+      var newWinner = ov ? (ov.winner === 1 ? m.p1 : ov.winner === 2 ? m.p2 : '') : '';
+      if (m.stage !== 'RR' && wasDone && newWinner !== oldWinner) {
+        var down = all.filter(function (x) { return (x.src1 === 'W:' + m.id || x.src2 === 'W:' + m.id || x.src1 === 'L:' + m.id || x.src2 === 'L:' + m.id || x.src1 === 'RESET:' + m.id) && ((x.games || []).some(function (g) { return g; }) || (x.override && x.override.on)); });
+        if (down.length) err('That changes who goes through, but the next match (' + down[0].label + ') has already started. Reset that match first (open it → Reset match).');
+      }
+      m.override = ov; m.pending = false; m.updated = P.now(); m.updatedBy = me.name;
+      if (ov) { var c = E.computeMatch(m, cfg); m.s1 = c.s1; m.s2 = c.s2; m.e1 = c.e1; m.e2 = c.e2; if (!m.startedAt) m.startedAt = P.now(); }
+      else { var c2 = E.computeMatch(m, cfg); m.s1 = c2.s1; m.s2 = c2.s2; m.e1 = c2.e1; m.e2 = c2.e2; }
+      if (m.status === 'ready' && ov) m.status = 'live';     // let settle() finish it
+      settle(t, m, cfg, all, wasDone);
+      log(me.name, ov ? 'overrideScore' : 'clearOverride', m.id + (ov ? ' ' + ov.s1 + '-' + ov.s2 + (ov.note ? ' (' + ov.note + ')' : '') : ''));
+      return { match: m };
+    }
+
     /* apply a result: standings / bracket advancement, free the table, auto-call, champion */
     function settle(t, m, cfg, all, wasDone) {
       var freed = '';
@@ -694,7 +785,7 @@ var Service = (function () {
         all.forEach(function (x) { if (x === m || oldStatuses[x.id] !== x.status + '|' + x.p1 + '|' + x.p2) { if (x.status === 'bye' || x.status === 'void') x.table = ''; store.update('Matches', x); } });
       }
       if (freed && m.status === 'done') {
-        if (cfg.autoCall) { var mm = tMatches(t.id); var tbl = freed; var nx = nextReady(mm, busyPlayers(mm), tbl); if (nx) callOne(t, cfg, nx, tbl, 'auto', true); }
+        if (cfg.autoCall) { var mm = tMatches(t.id); var tbl = freed; var nx = nextReady(mm, busyPlayers(mm), tbl, cfg); if (nx) callOne(t, cfg, nx, tbl, 'auto', true); }
       }
       if (m.stage !== 'RR') {
         var ch = E.champion(tMatches(t.id)); if (ch && t.champion !== ch) t.champion = ch; else if (!ch) t.champion = '';
@@ -722,7 +813,7 @@ var Service = (function () {
         var all = tMatches(t.id);
         var down = all.filter(function (x) { return (x.src1 === 'W:' + m.id || x.src2 === 'W:' + m.id || x.src1 === 'L:' + m.id || x.src2 === 'L:' + m.id || x.src1 === 'RESET:' + m.id) && (x.games || []).length; });
         if (down.length) err('Reset ' + down[0].label + ' first');
-        m.games = []; m.lineup = {}; m.s1 = m.s2 = m.e1 = m.e2 = 0; m.doneAt = ''; m.startedAt = ''; m.pending = false;
+        m.games = []; m.lineup = {}; m.s1 = m.s2 = m.e1 = m.e2 = 0; m.doneAt = ''; m.startedAt = ''; m.pending = false; m.override = null;
         if (m.stage === 'RR') { m.status = m.table ? 'live' : 'ready'; m.winner = m.loser = ''; store.update('Matches', m); }
         else { if (m.status === 'done') m.status = m.table ? 'live' : 'ready'; E.resolve(all, cfgOf(t)); all.forEach(function (x) { store.update('Matches', x); }); }
       } else store.update('Matches', m);
@@ -851,8 +942,9 @@ var Service = (function () {
       makeTeam: makeTeam, splitTeam: splitTeam, drawTeams: drawTeams,
       drawGroups: drawGroups, startRoundRobin: startRoundRobin, startBracket: startBracket,
       generateFinals: generateFinals, undoFinals: undoFinals,
-      callMatch: callMatch, uncallMatch: uncallMatch, setPlan: setPlan, setRoundTime: setRoundTime, startPlay: startPlay, undoDraw: undoDraw, fillTables: fillTablesAction, editMatch: editMatch,
+      callMatch: callMatch, uncallMatch: uncallMatch, setGroupTables: setGroupTables, setPoster: setPoster, setMoney: setMoney, setPlan: setPlan, setRoundTime: setRoundTime, startPlay: startPlay, undoDraw: undoDraw, fillTables: fillTablesAction, editMatch: editMatch,
       notifyLinks: notifyLinks,
+      overrideMatch: overrideMatch,
       emailMatch: function (a, me) {          // re-send the table-call email through Apps Script (not the director's mail app)
         var m = need('Matches', a.id), t = need('Tournaments', m.tid);
         if (!m.table) err('This match isn\'t on a table yet');

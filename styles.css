@@ -148,3 +148,27 @@ fieldset{border:1px solid var(--line);border-radius:10px;padding:12px 14px 4px;m
 .mc-wrap{margin-bottom:12px}
 
 .ver{text-align:center;font-size:11px;color:var(--dim);padding:0 0 24px}
+
+/* race scoresheet boxes */
+.gx-card{padding:14px 12px}
+.gx-row{display:grid;gap:5px;margin-bottom:4px}
+.gx-head span{text-align:center;font-size:10px;color:var(--dim)}
+.gx-name{display:flex;justify-content:space-between;align-items:baseline;margin:10px 2px 5px;font-size:15px}
+.gx-name span{color:var(--muted);font-size:13px;font-weight:600}
+.gx{aspect-ratio:1/1;min-width:0;border-radius:8px;border:2px solid var(--line);background:#0e0e10;color:#fff;font:700 16px var(--disp);cursor:pointer;padding:0}
+.gx.win{background:linear-gradient(180deg,var(--red3),var(--red));border-color:var(--red3);box-shadow:0 0 10px var(--redglow)}
+.gx.win.ero{background:linear-gradient(180deg,#ff5a3c,#b3151e);color:var(--yellow)}
+.gx.lose{background:#1a1a1d;border-color:#26262a}
+.gx.next{border-color:#8a6d6f;border-style:dashed;animation:gxpulse 1.6s infinite}
+.gx.off{opacity:.35;cursor:default}
+.gx:disabled{cursor:default}
+@keyframes gxpulse{50%{border-color:var(--red3)}}
+@media (max-width:420px){.gx{border-radius:6px;font-size:13px;border-width:1.5px}.gx-row{gap:3px}}
+
+/* posters */
+.poster-wrap{margin:6px 0 16px;text-align:center}
+.poster{max-width:min(560px,100%);max-height:80vh;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.6);cursor:zoom-in;background:#111}
+.tposter{display:block;width:calc(100% + 32px);margin:-16px -16px 12px;height:300px;object-fit:contain;background:#050505;border-radius:var(--r) var(--r) 0 0}
+details.later > summary{list-style:none;cursor:pointer;display:inline-flex}
+details.later > summary::-webkit-details-marker{display:none}
+details.later[open] > summary{margin-bottom:4px}
